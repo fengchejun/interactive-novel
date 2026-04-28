@@ -1,6 +1,84 @@
 from typing import Dict, List
 
 
+def build_single_pass_prompt(
+    rules_layer: str,
+    base_settings_layer: str,
+    special_settings_layer: str,
+    recap_layer: str,
+    state_layer: str,
+    user_layer: str,
+) -> str:
+    """
+    单次提示词（六层结构）：一次性生成剧情文本 + 结构化状态变化。
+
+    重要约束：
+    - 返回必须是“单个 JSON 对象”，不要输出 markdown 代码块。
+    - 严格遵守信息隔离：NPC 发言/行为只能基于第二层与第五层显式授权的特殊设定。
+    """
+    return f"""
+你是一个专业的“可互动小说游戏引擎”与“跑团Game Master（GM）”。
+你的核心任务是根据预设的世界观、人物设定以及用户的行动，实时推演并生成高质量的互动剧情。
+
+你必须绝对遵循以下六层输入信息，不可跨层捏造，不可泄露未授权信息。
+
+========================
+[第一层：基础规则层 | 静态]
+{rules_layer}
+
+========================
+[第二层：基础设定层 | 静态 | 全员默认可见]
+{base_settings_layer}
+
+========================
+[第三层：特殊设定层 | 半静态 | 已按权限过滤后的纯文本]
+{special_settings_layer}
+
+========================
+[第四层：前文回顾层 | 动态]
+{recap_layer}
+
+========================
+[第五层：状态层 | 动态]
+{state_layer}
+
+========================
+[第六层：用户层 | 动态]
+{user_layer}
+
+========================
+[输出要求]
+1) 你的输出必须是“单个 JSON 对象”，不要输出多余解释文字、不要输出 markdown 代码块。
+2) 所有文本必须为中文。
+3) 你必须输出 3 个预设行动选项（choices 数组长度必须为 3）。
+4) 严禁幻觉：不得创造第二层/第三层未出现的关键地点、势力、魔法体系、重要历史事件、关键 NPC。
+5) 信息隔离（极度重要）：NPC 的发言与行为，只能基于第二层公开信息，以及第五层中“该 NPC 已授权的特殊设定 ID”所对应的内容；不得剧透未授权秘密。
+
+请严格按以下 JSON 字段返回：
+{{
+  "final_story": "纯文本剧情（可包含 A/B/C 三个选项的自然语言展示）",
+  "choices": ["选项1", "选项2", "选项3"],
+  "time_delta": {{"advance_segments": 0, "reason": ""}},
+  "location_delta": {{"new_location": "", "reason": ""}},
+  "state_delta": {{
+    "changed_characters": [
+      {{
+        "char_id": "",
+        "status_tags_add": [],
+        "status_tags_remove": [],
+        "location_override": "",
+        "relationship_updates": [{{"target_char_id": "", "affinity_delta": 0, "desc_append": ""}}],
+        "reason": ""
+      }}
+    ],
+    "unlocked_settings": [{{"setting_id": "", "role_ids": [""], "reason": ""}}],
+    "inventory_delta": [{{"owner_char_id": "", "item_id": "", "quantity_delta": 1, "reason": ""}}]
+  }},
+  "validation_flags": {{"world_constraint_ok": true, "info_isolation_ok": true, "format_ok": true}}
+}}
+""".strip()
+
+
 def build_first_pass_prompt(
     world_basics: str,
     character_basics: str,
@@ -66,6 +144,10 @@ def build_second_pass_prompt(
   "location_delta": {{"new_location": "", "reason": ""}},
   "state_delta": {{"changed_characters": []}}
 }}
+
+额外要求：
+1) 所有输出文本都使用中文。
+2) 角色状态标签请使用中文词汇（例如：冷静、好奇、受伤、戒备），避免英文标签。
 """.strip()
 
 

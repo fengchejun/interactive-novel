@@ -1,0 +1,36 @@
+{
+  "files_count": 3,
+  "characters_upserted": 12,
+  "events_upserted": 0,
+  "base_settings_added": 20,
+  "special_settings_added": 20,
+  "access_grants_added": 38,
+  "sqlite_path": "C:\\Users\\FengCheJun\\Desktop\\可互动小说项目\\data\\interactive_novel.db",
+  "rules_file": "C:\\Users\\FengCheJun\\Desktop\\可互动小说项目\\规则层.txt",
+  "files": [
+    {
+      "file": "世界观设定1.json",
+      "characters": 0,
+      "events": 0,
+      "base_settings_added": 8,
+      "special_settings_added": 1,
+      "access_grants": 3
+    },
+    {
+      "file": "角色设定.json",
+      "characters": 6,
+      "events": 0,
+      "base_settings_added": 6,
+      "special_settings_added": 13,
+      "access_grants": 22
+    },
+    {
+      "file": "角色设定2.json",
+      "characters": 6,
+      "events": 0,
+      "base_settings_added": 6,
+      "special_settings_added": 6,
+      "access_grants": 13
+    }
+  ]
+}

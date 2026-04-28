@@ -1,0 +1,94 @@
+{
+  "meta": {
+    "source_title": "学院委托-序章",
+    "language": "zh-CN",
+    "version": "1.0.0"
+  },
+  "locations": [
+    {
+      "location_id": "town_square",
+      "location_name_zh": "城镇广场",
+      "aliases": ["广场", "镇广场"]
+    },
+    {
+      "location_id": "guild_hall",
+      "location_name_zh": "公会大厅",
+      "aliases": ["公会", "大厅"]
+    }
+  ],
+  "characters": [
+    {
+      "name": "莉亚",
+      "role_id": "lia",
+      "current_location_id": "town_square",
+      "current_location_name_zh": "城镇广场",
+      "status_tags": ["冷静", "好奇"],
+      "public_info": [
+        "学院见习法师",
+        "经常在黄昏出现在城镇广场"
+      ],
+      "secret_info": [
+        {
+          "info_id": "lia_secret_001",
+          "content": "她在调查失踪探险队真相",
+          "known_by": ["lia"]
+        }
+      ]
+    },
+    {
+      "name": "凯恩",
+      "role_id": "kane",
+      "current_location_id": "guild_hall",
+      "current_location_name_zh": "公会大厅",
+      "status_tags": ["戒备", "受伤"],
+      "public_info": [
+        "银鸦公会联络员"
+      ],
+      "secret_info": []
+    }
+  ],
+  "world_lore": [
+    {
+      "lore_id": "lore_geo_001",
+      "category": "geography",
+      "keyword": "魔法学院",
+      "content": "魔法学院坐落于王城北侧高地，周边道路通往城镇广场、旧桥和档案馆。",
+      "known_by": "all",
+      "location_refs": ["town_square"]
+    },
+    {
+      "lore_id": "lore_faction_001",
+      "category": "faction",
+      "keyword": "银鸦公会",
+      "content": "银鸦公会是城内最大的情报组织，与学院在事务协调上长期紧张。",
+      "known_by": "all",
+      "location_refs": ["guild_hall"]
+    }
+  ],
+  "story_events": [
+    {
+      "event_id": "evt_bootstrap_001",
+      "title": "学院委托",
+      "summary": "玩家接到调查旧遗迹失联事件的委托。",
+      "event_type": "fixed",
+      "time_hint": {
+        "month": 1,
+        "day": 1,
+        "time_of_day": "morning"
+      },
+      "location_id": "guild_hall",
+      "participants": ["role_player", "lia", "kane"],
+      "trigger_conditions": {
+        "min_affinity": 0
+      },
+      "effects": {
+        "state_delta": [
+          {
+            "role_id": "lia",
+            "add_status_tags": ["已接任务"]
+          }
+        ]
+      }
+    }
+  ]
+}

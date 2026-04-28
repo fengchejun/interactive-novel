@@ -10,6 +10,10 @@ class LLMCaller:
         self.api_key = api_key
         self.model_name = model_name
         self.base_url = "https://api.deepseek.com/chat/completions"
+        self.first_pass_mode = "unknown"
+        self.second_pass_mode = "unknown"
+        self.single_pass_mode = "unknown"
+        self.last_error = ""
 
     def _mock_first_pass(self, user_action: str) -> Dict[str, object]:
         return {
@@ -30,6 +34,25 @@ class LLMCaller:
             "state_delta": {"changed_characters": []},
         }
 
+    def _mock_single_pass(self, user_action: str) -> Dict[str, object]:
+        story = (
+            f"你尝试执行行动：{user_action}。\n"
+            "周围环境出现与该行动相关的细微变化，但还不足以改变关键状态。\n"
+            "A. 继续观察\nB. 主动交涉\nC. 立即移动到相邻地点"
+        )
+        return {
+            "final_story": story,
+            "choices": ["继续观察", "主动交涉", "立即移动到相邻地点"],
+            "time_delta": {"advance_segments": 0, "reason": ""},
+            "location_delta": {"new_location": "", "reason": ""},
+            "state_delta": {
+                "changed_characters": [],
+                "unlocked_settings": [],
+                "inventory_delta": [],
+            },
+            "validation_flags": {"world_constraint_ok": True, "info_isolation_ok": True, "format_ok": True},
+        }
+
     def _extract_json_object(self, text: str) -> Optional[Dict[str, object]]:
         if not text:
             return None
@@ -45,6 +68,7 @@ class LLMCaller:
 
     def _chat_json(self, prompt: str, temperature: float = 0.6) -> Optional[Dict[str, object]]:
         if not self.api_key:
+            self.last_error = "DEEPSEEK_API_KEY 未配置"
             return None
         payload = {
             "model": self.model_name,
@@ -65,20 +89,27 @@ class LLMCaller:
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 body = resp.read().decode("utf-8")
-        except (urllib.error.URLError, urllib.error.HTTPError):
+        except (urllib.error.URLError, urllib.error.HTTPError) as e:
+            self.last_error = f"API 请求失败: {e}"
             return None
 
         parsed = safe_json_load(body)
         choices = parsed.get("choices", []) if isinstance(parsed, dict) else []
         if not choices:
+            self.last_error = "API 返回中无 choices"
             return None
         content = choices[0].get("message", {}).get("content", "")
-        return self._extract_json_object(content)
+        extracted = self._extract_json_object(content)
+        if not extracted:
+            self.last_error = "模型返回无法解析为 JSON"
+        return extracted
 
     def call_first_pass(self, prompt: str, user_action: str) -> Dict[str, object]:
         resp = self._chat_json(prompt, temperature=0.7)
         if resp and "draft_story" in resp and "retrieval_keywords" in resp:
+            self.first_pass_mode = "real"
             return resp
+        self.first_pass_mode = "mock"
         if not self.api_key:
             return self._mock_first_pass(user_action)
         return self._mock_first_pass(user_action)
@@ -86,10 +117,20 @@ class LLMCaller:
     def call_second_pass(self, prompt: str, draft_story: str, retrieved_context: str) -> Dict[str, object]:
         resp = self._chat_json(prompt, temperature=0.7)
         if resp and "final_story" in resp and "choices" in resp:
+            self.second_pass_mode = "real"
             return resp
+        self.second_pass_mode = "mock"
         if not self.api_key:
             return self._mock_second_pass(draft_story, retrieved_context)
         return self._mock_second_pass(draft_story, retrieved_context)
+
+    def call_single_pass(self, prompt: str, user_action: str) -> Dict[str, object]:
+        resp = self._chat_json(prompt, temperature=0.7)
+        if resp and "final_story" in resp and "choices" in resp:
+            self.single_pass_mode = "real"
+            return resp
+        self.single_pass_mode = "mock"
+        return self._mock_single_pass(user_action)
 
     def summarize_history(self, prompt: str, max_len: int = 150) -> str:
         resp = self._chat_json(

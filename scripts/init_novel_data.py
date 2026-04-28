@@ -13,7 +13,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from config import settings
 from database.sqlite_db import SQLiteDB
-from database.vector_db import LocalVectorDB, chunk_text
 
 
 def slugify(value: str) -> str:
@@ -21,7 +20,39 @@ def slugify(value: str) -> str:
     return cleaned.strip("_") or "unknown_role"
 
 
-def import_one_file_json(file_path: Path, sqlite: SQLiteDB, vector: LocalVectorDB) -> Dict[str, int]:
+def normalize_status_tags(tags: List[object]) -> List[str]:
+    mapping = {
+        "calm": "冷静",
+        "curious": "好奇",
+        "guarded": "戒备",
+        "wounded": "受伤",
+        "task_assigned": "已接任务",
+        "normal": "正常",
+        "init": "初始",
+    }
+    result: List[str] = []
+    for t in tags:
+        s = str(t).strip()
+        if not s:
+            continue
+        result.append(mapping.get(s.lower(), s))
+    return result or ["初始"]
+
+
+def _normalize_known_by(value: object, default_role: str) -> List[str]:
+    # raw JSON may contain: "all" | ["all"] | ["role_a", "role_b"] | "role_a"
+    if value is None:
+        return [default_role]
+    if isinstance(value, str):
+        s = value.strip()
+        return ["all"] if s == "all" else [s]
+    if isinstance(value, list):
+        items = [str(x).strip() for x in value if str(x).strip()]
+        return ["all"] if "all" in items else items
+    return [default_role]
+
+
+def import_one_file_json(file_path: Path, sqlite: SQLiteDB) -> Dict[str, int]:
     content = file_path.read_text(encoding="utf-8").strip()
     if content.startswith("```json"):
         content = content.replace("```json", "", 1).replace("```", "").strip()
@@ -30,23 +61,54 @@ def import_one_file_json(file_path: Path, sqlite: SQLiteDB, vector: LocalVectorD
         data = json.loads(content)
     except json.JSONDecodeError:
         print(f"[错误] {file_path.name} 不是有效的 JSON 格式")
-        return {"characters": 0, "vector_chunks": 0}
+        return {"characters": 0, "events": 0, "base_settings_added": 0, "special_settings_added": 0, "access_grants": 0}
 
     character_count = 0
-    vector_chunks: List[str] = []
-    vector_metas: List[Dict[str, str]] = []
+    event_count = 0
+    base_settings_added = 0
+    special_settings_added = 0
+    access_grants = 0
 
     for char in data.get("characters", []):
         if not isinstance(char, dict) or "name" not in char:
             continue
+        char_id = str(char.get("role_id") or slugify(str(char["name"])))
         sqlite.upsert_character(
-            char_id=slugify(str(char["name"])),
+            char_id=char_id,
             name=str(char["name"]),
-            location=str(char.get("current_location", "unknown")),
-            status_tags=list(char.get("status_tags", ["init"])),
+            location=str(char.get("current_location_id", char.get("current_location", "unknown"))),
+            status_tags=normalize_status_tags(list(char.get("status_tags", ["初始"]))),
             known_info=["all"],
         )
         character_count += 1
+
+        # 角色基础信息（第二层：基础设定层，全员可见，纯文本注入提示词）
+        for idx, text in enumerate(char.get("public_info", []) or []):
+            s = str(text).strip()
+            if not s:
+                continue
+            setting_id = f"{char_id}_public_{idx}"
+            sqlite.upsert_base_setting(setting_id=setting_id, category="character_base", content=s)
+            base_settings_added += 1
+
+        # 角色深层信息（第三层：特殊设定层，按权限注入提示词）
+        for sec in char.get("secret_info", []) or []:
+            if not isinstance(sec, dict):
+                continue
+            if not sec.get("content"):
+                continue
+            info_id = str(sec.get("info_id") or f"{char_id}_secret_{idx}")
+            content_text = str(sec.get("content", "")).strip()
+            if not content_text:
+                continue
+            sqlite.upsert_special_setting(setting_id=info_id, category="character_secret", content=content_text, is_public=False)
+            special_settings_added += 1
+            known_by = _normalize_known_by(sec.get("known_by"), default_role=char_id)
+            if "all" in known_by:
+                sqlite.set_special_setting_public(info_id, True)
+            else:
+                sqlite.grant_setting_access_many(info_id, known_by)
+                access_grants += len(known_by)
 
     for lore in data.get("world_lore", []):
         if not isinstance(lore, dict):
@@ -54,24 +116,49 @@ def import_one_file_json(file_path: Path, sqlite: SQLiteDB, vector: LocalVectorD
         lore_content = str(lore.get("content", "")).strip()
         if not lore_content:
             continue
-        chunks = chunk_text(lore_content, chunk_size=420, overlap=80)
-        for idx, ch in enumerate(chunks):
-            vector_chunks.append(ch)
-            vector_metas.append(
-                {
-                    "type": "world_lore",
-                    "category": str(lore.get("category", "general")),
-                    "keyword": str(lore.get("keyword", "")),
-                    "source_file": file_path.name,
-                    "chunk_index": str(idx),
-                    "known_by": "all",
-                }
-            )
+        category = str(lore.get("category", "general"))
+        setting_id = str(lore.get("lore_id") or f"lore_{slugify(str(lore.get('keyword') or category))}_{file_path.stem}")
+        known_by = _normalize_known_by(lore.get("known_by", "all"), default_role="all")
+        if "all" in known_by:
+            sqlite.upsert_base_setting(setting_id=setting_id, category=f"world_lore:{category}", content=lore_content)
+            base_settings_added += 1
+        else:
+            sqlite.upsert_special_setting(setting_id=setting_id, category=f"world_lore:{category}", content=lore_content, is_public=False)
+            special_settings_added += 1
+            sqlite.grant_setting_access_many(setting_id, known_by)
+            access_grants += len(known_by)
 
-    if vector_chunks:
-        vector.add_documents(vector_chunks, vector_metas)
+    for event in data.get("story_events", []):
+        if not isinstance(event, dict):
+            continue
+        event_id = str(event.get("event_id", "")).strip()
+        if not event_id:
+            continue
+        trigger_rule = dict(event.get("trigger_conditions", {}) or {})
+        if isinstance(event.get("time_hint"), dict):
+            trigger_rule["time_hint"] = event["time_hint"]
+        if event.get("location_id"):
+            trigger_rule["player_location"] = event["location_id"]
+        effect = dict(event.get("effects", {}) or {})
+        effect["title"] = str(event.get("title", ""))
+        effect["summary"] = str(event.get("summary", ""))
+        effect["participants"] = list(event.get("participants", []) or [])
+        sqlite.upsert_event_definition(
+            event_id=event_id,
+            event_type=str(event.get("event_type", "random")),
+            trigger_rule=trigger_rule,
+            effect=effect,
+            enabled=True,
+        )
+        event_count += 1
 
-    return {"characters": character_count, "vector_chunks": len(vector_chunks)}
+    return {
+        "characters": character_count,
+        "events": event_count,
+        "base_settings_added": base_settings_added,
+        "special_settings_added": special_settings_added,
+        "access_grants": access_grants,
+    }
 
 
 def discover_json_files(raw_dir: Path) -> List[Path]:
@@ -79,9 +166,10 @@ def discover_json_files(raw_dir: Path) -> List[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="初始化小说 JSON 数据到 SQLite + 向量库")
+    parser = argparse.ArgumentParser(description="初始化小说 JSON 数据到 SQLite（规则层/基础设定/特殊设定）")
     parser.add_argument("--raw-dir", default=str(Path(settings.project_root) / "data" / "raw"))
-    parser.add_argument("--reset", action="store_true", help="重建向量库目录/文件")
+    parser.add_argument("--reset", action="store_true", help="删除并重建 SQLite 数据库文件")
+    parser.add_argument("--rules-file", default=str(Path(settings.project_root) / "规则层.txt"), help="规则层文本文件路径")
     parser.add_argument(
         "--report-json",
         default=str(Path(settings.project_root) / "data" / "import_result.json"),
@@ -92,14 +180,17 @@ def main() -> None:
     raw_dir = Path(args.raw_dir)
     raw_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.reset and os.path.exists(settings.vector_store_path):
-        if os.path.isdir(settings.vector_store_path):
-            shutil.rmtree(settings.vector_store_path)
-        else:
-            os.remove(settings.vector_store_path)
+    if args.reset and os.path.exists(settings.sqlite_path):
+        os.remove(settings.sqlite_path)
 
     sqlite = SQLiteDB(settings.sqlite_path)
-    vector = LocalVectorDB(settings.vector_store_path)
+
+    # 导入规则层（第一层）
+    rules_path = Path(args.rules_file)
+    if rules_path.exists():
+        rules_text = rules_path.read_text(encoding="utf-8").strip()
+        if rules_text:
+            sqlite.upsert_static_rule("rules_layer", rules_text)
 
     files = discover_json_files(raw_dir)
     if not files:
@@ -108,31 +199,44 @@ def main() -> None:
         return
 
     total_characters = 0
-    total_chunks = 0
+    total_events = 0
+    total_base_settings = 0
+    total_special_settings = 0
+    total_access_grants = 0
     file_results: List[Dict[str, object]] = []
 
     for f in files:
-        result = import_one_file_json(f, sqlite, vector)
+        result = import_one_file_json(f, sqlite)
         total_characters += result["characters"]
-        total_chunks += result["vector_chunks"]
+        total_events += result["events"]
+        total_base_settings += result["base_settings_added"]
+        total_special_settings += result["special_settings_added"]
+        total_access_grants += result["access_grants"]
         file_results.append(
             {
                 "file": f.name,
                 "characters": result["characters"],
-                "vector_chunks": result["vector_chunks"],
+                "events": result["events"],
+                "base_settings_added": result["base_settings_added"],
+                "special_settings_added": result["special_settings_added"],
+                "access_grants": result["access_grants"],
             }
         )
         print(
             f"[OK] {f.name}: characters={result['characters']}, "
-            f"chunks={result['vector_chunks']}"
+            f"events={result['events']}, base_settings={result['base_settings_added']}, "
+            f"special_settings={result['special_settings_added']}, access_grants={result['access_grants']}"
         )
 
     report = {
         "files_count": len(files),
         "characters_upserted": total_characters,
-        "vector_chunks_added": total_chunks,
+        "events_upserted": total_events,
+        "base_settings_added": total_base_settings,
+        "special_settings_added": total_special_settings,
+        "access_grants_added": total_access_grants,
         "sqlite_path": settings.sqlite_path,
-        "vector_store_path": settings.vector_store_path,
+        "rules_file": str(rules_path),
         "files": file_results,
     }
     report_path = Path(args.report_json)
@@ -142,9 +246,11 @@ def main() -> None:
     print("\n[SUMMARY]")
     print(f"files={len(files)}")
     print(f"characters_upserted={total_characters}")
-    print(f"vector_chunks_added={total_chunks}")
+    print(f"events_upserted={total_events}")
+    print(f"base_settings_added={total_base_settings}")
+    print(f"special_settings_added={total_special_settings}")
+    print(f"access_grants_added={total_access_grants}")
     print(f"sqlite_path={settings.sqlite_path}")
-    print(f"vector_store_path={settings.vector_store_path}")
     print(f"report_json={report_path}")
 
 

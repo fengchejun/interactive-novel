@@ -1,0 +1,125 @@
+{
+"characters": [
+{
+"role_id": "katsuragi_kiyotaka",
+"name": "绫小路清隆",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["男，高度育成高等学校D班学生。外貌普通，黑发短发，平时面无表情，存在感低。表面性格低调避事，说话简短平淡，偶尔有冷幽默，擅长读书，偶尔会去图书馆，常单独行动。"],
+"secret_info": [
+{
+"info_id": "katsuragi_secret_001",
+"content": "真实身份为White Room第四期学生，被奉为完美成功范本，父亲是绫小路笃臣，与White Room及校方高层有深层关联。",
+"known_by": ["katsuragi_kiyotaka", "sakuragin_arisa"]
+},
+{
+"info_id": "katsuragi_secret_002",
+"content": "真实性格冷静理智，擅长策略布局，几乎没有情感，但是为了融入环境，会试图伪装自己拥有感情，并尝试去理解和学习感情，将周围人视为棋子，不希望引人注目，希望度过平静的高中三年。",
+"known_by": ["katsuragi_kiyotaka"]
+},
+{
+"info_id": "katsuragi_secret_003",
+"content": "拥有极强的身体素质、反应能力、运动能力、格斗技巧、学习能力、智商，提前学完了高中和大学的内容",
+"known_by": ["katsuragi_kiyotaka"]
+},
+{
+"info_id": "katsuragi_secret_004",
+"content": "生活常识在刚入学时几乎为0",
+"known_by": ["katsuragi_kiyotaka"]
+}
+
+]
+},
+{
+"role_id": "horikita_suzune",
+"name": "堀北铃音",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["女，高度育成高等学校D班学生，座位在绫小路清隆隔壁，哥哥是学生会长堀北学。黑发，眼神锐利，气质清冷，学力优秀，运动能力中等。初期性格孤高，不擅交际，认为孤独是常态，高傲自负，对能力有极强自信。说话方式生硬直接，不擅长委婉表达，对亲密的人会流露柔软一面。行为模式习惯独立完成任务，不依赖他人，重视规则与实力。"],
+"secret_info": [
+{
+"info_id": "horikita_secret_001",
+"content": "内心深处渴望同伴与认可，因哥哥的期待而背负巨大压力，常自我怀疑是否配得上优秀的他人。",
+"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+},
+{
+"info_id": "horikita_secret_002",
+"content": "国中时期曾有被孤立的经历，对人际交往有深层恐惧，隐藏自己渴望被理解的真实想法，掌握栉田桔梗与自己是国中同校的秘密。",
+"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+},
+{
+"info_id": "horikita_secret_003",
+"content": "目标是带领D班升上A班，向哥哥证明自己。",
+"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+}
+
+]
+},
+{
+"role_id": "keiinue_megumi",
+"name": "轻井泽惠",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["女，高度育成高等学校D班学生，平田洋介的女友，D班女生团体领袖。长发马尾，外貌出众，打扮时尚。表面性格强势活泼，擅长社交，统筹班级女生事务。说话方式直接，偶尔任性，对亲近的人会流露依赖感，生气时会发脾气。行为模式习惯依附强者，用强势外表掩饰过去创伤，努力维持班级地位。社交能力强，擅长协调人际关系，时尚品味好，喜欢购物、和好友聚会、关注流行趋势。"],
+"secret_info": [
+{
+"info_id": "keiinue_secret_001",
+"content": "国中时期曾遭受严重校园霸凌，身上有旧伤痕，内心脆弱，极度害怕失去现有地位",
+"known_by": ["keiinue_megumi", "katsuragi_kiyotaka"]
+},
+{
+"info_id": "keiinue_secret_002",
+"content": "曾与平田洋介假交往以获取保护，国中时期的霸凌经历是绝不愿被他人知晓的秘密。",
+"known_by": ["keiinue_megumi"]
+}
+]
+},
+{
+"role_id": "shiina_hiyori",
+"name": "椎名日和",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["女，高度育成高等学校C班学生，文学少女，喜欢读书，常出没于图书馆。长相温柔，气质安静，常抱着书本，存在感低但让人有保护欲。表面性格温和安静，擅长倾听，对熟人会有活泼的一面，是龙园翔班级的的成员但常和龙园保持距离。说话方式语气轻柔，慢条斯理，偶尔会说出犀利的观点。行为模式常泡在图书馆读书，会默默观察周围的人，不擅长运动。阅读量大，知识储备丰富，观察力强，擅长分析他人性格，喜欢读父亲椎名克己写的书。"],
+"secret_info": [
+]
+},
+{
+"role_id": "sakuragin_arisa",
+"name": "坂柳有栖",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["女，高度育成高等学校A班学生，身体不便需拄拐杖，后为A班领袖之一。银色短发，皮肤雪白，身形纤瘦，萝莉体型，常穿制服搭配拐杖，气质虚幻又强大。智商极高，擅长策略布局，冷静理智，对部下（桥本正义、神室真澄等）有极强掌控力，是A班的智囊。说话方式优雅，常带微笑，说话直击要害，偶尔会流露出脆弱的一面，对绫小路清隆有特殊的执念。行为模式习惯用策略碾压对手，收集情报能力极强，身体不便但脑力远超常人，曾因病假缺席多场活动。学力顶尖，擅长心理博弈、策略制定，喜欢读书、研究对手心理"],
+"secret_info": [
+{
+"info_id": "sakuragin_secret_001",
+"content": "内心对绫小路清隆抱有爱慕与强烈的竞争欲，讨厌失败，曾因输给绫小路而产生极强的执念，表面温柔实则掌控欲极强。",
+"known_by": ["sakuragin_arisa", "katsuragi_kiyotaka"]
+},
+{
+"info_id": "sakuragin_secret_002",
+"content": "知道绫小路清隆是White Room出来的学生，曾和父亲讨论过White Room的计划，掌握一之濑帆波国中时期偷窃的秘密，派部下监视多名对手，目标是彻底击败绫小路清隆，证明自己才是天生的天才，摧毁White Room的实验结论。",
+"known_by": ["sakuragin_arisa", "katsuragi_kiyotaka"]
+}
+]
+},
+{
+"role_id": "ichinose_honami",
+"name": "一之濑帆波",
+"current_location_id": "none",
+"status_tags": ["normal"],
+"public_info": ["女，高度育成高等学校B班领袖，原学生会干部，性格善良开朗，擅长统筹协调，是B班的核心人物。粉色长发，笑容明朗，气质亲和，校园人气极高，常和同班同学打成一片。表面温柔善良，乐于助人，重视伙伴，有极强的领导力，对班级成员关怀备至，后期展现出坚韧的一面。说话方式活泼，常带笑容，说话直率，对熟人会有温柔的一面，偶尔会流露出脆弱的情绪。行为模式习惯以伙伴为先，制定班级策略时优先考虑集体利益，常牺牲自己为班级争取利益，学力优异，沟通能力强，擅长团队协作，喜欢和大家一起活动，喝可可，偶尔会去健身房，重视和伙伴的羁绊。"],
+"secret_info": [
+{
+"info_id": "ichinose_secret_001",
+"content": "国中时期曾因母亲生病、妹妹想要发夹而偷窃，后被坂柳有栖掌握秘密",
+"known_by": ["ichinose_honami", "sakuragin_arisa", "katsuragi_kiyotaka"]
+},
+{
+"info_id": "ichinose_secret_002",
+"content": "内心渴望带领B班升上A班，弥补过去的错误，获得伙伴的认可",
+"known_by": ["ichinose_honami"]
+}
+]
+}
+]
+}
