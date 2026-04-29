@@ -14,6 +14,7 @@ engine = InteractiveNovelEngine()
 class TurnRequest(BaseModel):
     action: str = Field(..., min_length=1, description="玩家行动文本，移动可用 /move 地点")
     manual_time_advance: int = Field(0, ge=0, le=6)
+    max_tokens: int = Field(2048, ge=500, le=4096, description="AI回复最大token数，控制回复长度")
 
 
 class StartGameRequest(BaseModel):
@@ -88,11 +89,11 @@ def play_turn(req: TurnRequest) -> dict:
             status_code=400,
             detail="请先调用 /game/start 接口选择或创建角色"
         )
-    return engine.process_turn(req.action, req.manual_time_advance)
+    return engine.process_turn(req.action, req.manual_time_advance, req.max_tokens)
 
 
 @router.post("/turn/stream")
-async def play_turn_stream(req: TurnRequest) -> StreamingResponse:
+def play_turn_stream(req: TurnRequest) -> StreamingResponse:
     player_char_id = engine.sqlite.get_player_character_id()
     if player_char_id == "role_player" and not engine.sqlite.get_character("role_player"):
         raise HTTPException(
@@ -100,15 +101,12 @@ async def play_turn_stream(req: TurnRequest) -> StreamingResponse:
             detail="请先调用 /game/start 接口选择或创建角色"
         )
     
-    async def event_stream() -> AsyncGenerator[str, None]:
-        result = engine.process_turn(req.action, req.manual_time_advance)
-        for chunk in engine.llm.stream_text(result["final_story"]):
-            yield f"data: {json.dumps({'type': 'chunk', 'text': chunk}, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'choices', 'choices': result['choices']}, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'state', 'state': result['game_state']}, ensure_ascii=False)}\n\n"
-        yield "data: [DONE]\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    # 删掉了所有复杂的循环，直接把引擎的生成器传给 FastAPI！
+    # 注意：这里不需要 async，FastAPI 会完美地在独立线程跑这个同步流
+    return StreamingResponse(
+        engine.process_turn_stream(req.action, req.manual_time_advance, req.max_tokens),
+        media_type="text/event-stream"
+    )
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -161,6 +159,11 @@ def demo_page() -> str:
     .save-info { background: #d4edda; padding: 12px; border-radius: 6px; margin-bottom: 20px; color: #155724; font-size: 14px; }
     .menu-title { text-align: center; margin-bottom: 30px; }
     .menu-subtitle { text-align: center; color: #666; margin-bottom: 30px; font-size: 14px; }
+    .token-control { margin-top: 15px; padding: 15px; background: #f8f9fa; border-radius: 8px; }
+    .token-control label { font-weight: 600; color: #333; margin-bottom: 10px; }
+    .token-control input[type="range"] { width: 100%; margin: 10px 0; }
+    .token-range-labels { display: flex; justify-content: space-between; font-size: 12px; color: #666; }
+    .token-value { display: inline-block; background: #4a90d9; color: white; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -226,6 +229,24 @@ def demo_page() -> str:
       <input id="actionInput" style="width: 70%;" placeholder="输入你的行动..." />
       <button onclick="sendAction()">发送</button>
     </div>
+    
+    <div class="token-control">
+      <label>📝 回复长度：<span id="tokenValue" class="token-value">2048</span> token</label>
+      <input 
+        type="range" 
+        id="tokenSlider" 
+        min="500" 
+        max="4096" 
+        value="2048" 
+        step="128"
+        oninput="updateTokenValue(this.value)"
+      />
+      <div class="token-range-labels">
+        <span>简短 (500)</span>
+        <span>标准 (2048)</span>
+        <span>详细 (4096)</span>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -233,6 +254,75 @@ def demo_page() -> str:
     let playerName = null;
     let dialogHistory = [];
     const MAX_HISTORY = 10;
+    let maxTokens = 2048;
+    
+    // ========== 三机制架构 ==========
+    // 1. 蓄水池（字符队列）- 全局数组，存储待渲染字符
+    let charQueue = [];
+    // 2. 展示文本 - 绑定到DOM上实际显示的完整文本
+    let displayText = "";
+    // 3. 消费者定时器引用
+    let typewriterTimer = null;
+    // 4. 标记是否正在接收流数据
+    let isReceivingStream = false;
+    // 5. 标记是否完成当前回合（收到[CHOICES]标记）
+    let isTurnComplete = false;
+    
+    // 消费者（定时渲染层）- 每30ms执行一次
+    function startConsumer() {
+      if (typewriterTimer) return;
+      typewriterTimer = setInterval(() => {
+        if (charQueue.length > 0) {
+          // 【自适应变速】如果积压过多，加快消费速度
+          const takeCount = charQueue.length > 50 ? 3 : charQueue.length > 20 ? 2 : 1;
+          
+          for (let i = 0; i < takeCount && charQueue.length > 0; i++) {
+            const char = charQueue.shift();
+            displayText += char;
+          }
+          
+          updateCurrentDialog(displayText);
+          // 触发滚动条自动滚动到底部
+          scrollToBottom();
+        } else if (isTurnComplete && !isReceivingStream) {
+          // 队列空且回合完成，清理定时器
+          stopConsumer();
+        }
+      }, 30);
+    }
+    
+    function stopConsumer() {
+      if (typewriterTimer) {
+        clearInterval(typewriterTimer);
+        typewriterTimer = null;
+      }
+    }
+    
+    // 滚动到底部
+    function scrollToBottom() {
+      const container = document.getElementById('dialogHistory');
+      container.scrollTop = container.scrollHeight;
+    }
+    
+    // 生产者辅助函数 - 将字符串拆解为单字符并塞进队列
+    function enqueueChars(text) {
+      const chars = text.split('');
+      charQueue.push(...chars);
+      // 如果消费者未运行，启动它
+      if (!typewriterTimer) {
+        startConsumer();
+      }
+    }
+    
+    // 跳过动画 - 一键显示全部残余文字
+    function skipAnimation() {
+      if (charQueue.length > 0 || isReceivingStream) {
+        displayText += charQueue.join('');
+        charQueue = [];
+        updateCurrentDialog(displayText);
+        scrollToBottom();
+      }
+    }
     
     async function checkSaveStatus() {
       const res = await fetch('/game/status');
@@ -275,6 +365,11 @@ def demo_page() -> str:
       playerCharId = null;
       playerName = null;
       dialogHistory = [];
+      charQueue = [];
+      displayText = "";
+      isTurnComplete = false;
+      isReceivingStream = false;
+      stopConsumer();
       showMenu();
     }
     
@@ -401,66 +496,146 @@ def demo_page() -> str:
       addDialogEntry('player', playerName, userAction);
       choicesDiv.innerHTML = '';
       
+      // 重置状态
+      charQueue = [];
+      displayText = "";
+      isReceivingStream = true;
+      isTurnComplete = false;
+      
       const res = await fetch('/turn/stream', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({action: userAction, manual_time_advance: 0})
+        body: JSON.stringify({action: userAction, manual_time_advance: 0, max_tokens: maxTokens})
       });
       
       if (!res.ok) {
         const error = await res.json();
         addDialogEntry('narrator', '', '错误：' + (error.detail || '未知错误'));
+        isReceivingStream = false;
         return;
       }
       
-      let storyText = '';
+      // 【关键】使用原生 fetch + getReader() 实现真正的流式读取
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
-      let buf = '';
+      let lookaheadBuffer = "";  // 用于处理分隔符跨 chunk 的情况
       
+      // 生产者（网络接收层）- 真正的流式读取
       while (true) {
         const {value, done} = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, {stream: true});
-        const parts = buf.split('\\n\\n');
-        buf = parts.pop();
+        if (done) {
+          isReceivingStream = false;
+          if (lookaheadBuffer) {
+            enqueueChars(lookaheadBuffer);
+          }
+          break;
+        }
         
-        for (const p of parts) {
-          if (!p.startsWith('data: ')) continue;
-          const payload = p.slice(6);
-          if (payload === '[DONE]') continue;
-          
+        const chunkText = decoder.decode(value, {stream: true});
+        const combinedText = lookaheadBuffer + chunkText;
+        lookaheadBuffer = "";
+        
+        // 检测后端发送的 [CHOICES] 标记
+        const choicesMarkerPos = combinedText.indexOf("[CHOICES]");
+        
+        if (choicesMarkerPos === -1) {
+          // 没有找到标记，全部作为文字处理
+          // 前瞻缓冲区扩大到 9，防止 "[CHOICES]" 被从中间切成两段
+          if (combinedText.length >= 9) {
+            const lastNine = combinedText.slice(-9);
+            if (lastNine.includes("[")) {
+              lookaheadBuffer = lastNine;
+              enqueueChars(combinedText.slice(0, combinedText.length - 9));
+            } else {
+              enqueueChars(combinedText);
+            }
+          } else {
+            lookaheadBuffer = combinedText;
+          }
+        } else {
+          // 找到标记，前面的内容作为文字，后面的是选项JSON
+          if (choicesMarkerPos > 0) {
+            enqueueChars(combinedText.slice(0, choicesMarkerPos));
+          }
+          // 解析选项
+          const choicesJson = combinedText.slice(choicesMarkerPos + 9);
           try {
-            const json = JSON.parse(payload);
-            if (json.type === 'chunk') {
-              storyText += json.text;
-            }
-            if (json.type === 'choices') {
-              addDialogEntry('narrator', '', storyText);
-              choicesDiv.innerHTML = '<h3>可选行动：</h3>';
-              json.choices.forEach((choice, i) => {
-                const btn = document.createElement('button');
-                btn.className = 'choice-btn';
-                btn.textContent = (i + 1) + '. ' + choice;
-                btn.onclick = () => sendAction(choice);
-                choicesDiv.appendChild(btn);
-              });
-            }
-            if (json.type === 'state') {
-              document.getElementById('locationInfo').textContent = '位置：' + json.state.player_location;
-            }
+            const choices = JSON.parse(choicesJson);
+            isTurnComplete = true;
+            // 等待队列清空后显示选项
+            waitForQueueEmpty().then(() => {
+              addDialogEntry('narrator', '', displayText);
+              const currentDiv = document.getElementById('currentDialog');
+              if (currentDiv) currentDiv.innerHTML = '';
+              
+              const choicesDiv = document.getElementById('choices');
+              if (choices && choices.length > 0) {
+                choicesDiv.innerHTML = '<h3>可选行动：</h3>';
+                choices.forEach((choice, i) => {
+                  const btn = document.createElement('button');
+                  btn.className = 'choice-btn';
+                  btn.textContent = (i + 1) + '. ' + choice;
+                  btn.onclick = () => sendAction(choice);
+                  choicesDiv.appendChild(btn);
+                });
+              }
+            });
           } catch (e) {
-            console.error('解析错误:', e);
+            console.error('解析选项失败:', e);
           }
         }
       }
+    }
+    
+    // 等待字符队列清空
+    async function waitForQueueEmpty() {
+      return new Promise((resolve) => {
+        const checkQueue = () => {
+          if (charQueue.length === 0) {
+            resolve();
+          } else {
+            setTimeout(checkQueue, 50);
+          }
+        };
+        checkQueue();
+      });
+    }
+    
+    function updateCurrentDialog(text) {
+      const container = document.getElementById('dialogHistory');
+      let currentDiv = document.getElementById('currentDialog');
+      if (!currentDiv) {
+        currentDiv = document.createElement('div');
+        currentDiv.id = 'currentDialog';
+        currentDiv.className = 'dialog-entry';
+        container.appendChild(currentDiv);
+      }
+      currentDiv.innerHTML = '<span class="dialog-narrator">' + text + '</span>';
+      container.scrollTop = container.scrollHeight;
     }
     
     document.getElementById('actionInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendAction();
     });
     
-    showMenu();
+    function updateTokenValue(value) {
+      maxTokens = parseInt(value);
+      document.getElementById('tokenValue').textContent = maxTokens;
+    }
+    
+    // 【交互优化】点击屏幕跳过动画，一键显示全部残余文字
+    document.addEventListener('click', (e) => {
+      // 排除按钮和输入框的点击
+      const target = e.target;
+      if (target.tagName !== 'BUTTON' && target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA') {
+        skipAnimation();
+      }
+    });
+    
+    // 确保 DOM 加载完成后再执行初始化
+    document.addEventListener('DOMContentLoaded', () => {
+      showMenu();
+    });
   </script>
 </body>
 </html>

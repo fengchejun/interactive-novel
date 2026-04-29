@@ -169,7 +169,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="初始化小说 JSON 数据到 SQLite（规则层/基础设定/特殊设定）")
     parser.add_argument("--raw-dir", default=str(Path(settings.project_root) / "data" / "raw"))
     parser.add_argument("--reset", action="store_true", help="删除并重建 SQLite 数据库文件")
-    parser.add_argument("--rules-file", default=str(Path(settings.project_root) / "规则层.txt"), help="规则层文本文件路径")
+    parser.add_argument("--rules-file", default=str(Path(settings.project_root) / "data" /"规则层.txt"), help="规则层文本文件路径")
+    
     parser.add_argument(
         "--report-json",
         default=str(Path(settings.project_root) / "data" / "import_result.json"),

@@ -38,7 +38,8 @@ class SQLiteDB:
                     time_of_day TEXT NOT NULL DEFAULT 'morning',
                     player_location TEXT NOT NULL DEFAULT 'start_village',
                     dialogue_actions_since_time_advance INTEGER NOT NULL DEFAULT 0,
-                    player_char_id TEXT NOT NULL DEFAULT 'role_player'
+                    player_char_id TEXT NOT NULL DEFAULT 'role_player',
+                    current_turn INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS Characters (
@@ -46,7 +47,8 @@ class SQLiteDB:
                     name TEXT NOT NULL,
                     current_location TEXT,
                     status_tags TEXT NOT NULL DEFAULT '[]',
-                    known_info TEXT NOT NULL DEFAULT '[]'
+                    known_info TEXT NOT NULL DEFAULT '[]',
+                    current_behavior TEXT NOT NULL DEFAULT 'schedule'
                 );
 
                 CREATE TABLE IF NOT EXISTS Relationships (
@@ -75,7 +77,9 @@ class SQLiteDB:
                 CREATE TABLE IF NOT EXISTS NPC_Schedule (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     npc_id TEXT NOT NULL,
+                    char_id TEXT,
                     time_of_day TEXT NOT NULL,
+                    start_turn_mod INTEGER DEFAULT 0,
                     location_id TEXT NOT NULL
                 );
 
@@ -317,10 +321,70 @@ class SQLiteDB:
         normalized_name = str(name).strip()
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT char_id, name, current_location, status_tags, known_info FROM Characters WHERE TRIM(name) = ? LIMIT 1",
+                "SELECT char_id, name, current_location, status_tags, known_info, current_behavior FROM Characters WHERE TRIM(name) = ? LIMIT 1",
                 (normalized_name,),
             ).fetchone()
         return dict(row) if row else None
+
+    def get_characters_at_location(self, location_id: str) -> List[str]:
+        """
+        获取指定地点的所有角色ID（用于防瞬移约束）
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT char_id FROM Characters WHERE current_location = ?",
+                (location_id,),
+            ).fetchall()
+        return [str(r["char_id"]) for r in rows]
+
+    def update_character_behavior(self, char_id: str, behavior: str) -> None:
+        """
+        更新角色行为状态
+        """
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE Characters SET current_behavior = ? WHERE char_id = ?",
+                (behavior, char_id),
+            )
+
+    def update_character_location(self, char_id: str, location_id: str) -> None:
+        """
+        更新角色位置
+        """
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE Characters SET current_location = ? WHERE char_id = ?",
+                (location_id, char_id),
+            )
+
+    def get_characters_with_behavior(self, behavior: str) -> List[Dict[str, Any]]:
+        """
+        获取具有指定行为状态的角色
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT char_id, name, current_location FROM Characters WHERE current_behavior = ?",
+                (behavior,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_npc_schedule(self, char_id: str, current_turn: int) -> Optional[str]:
+        """
+        获取NPC在当前时间刻的目标地点
+        """
+        with self._conn() as conn:
+            # 优先使用新字段，兼容旧字段
+            row = conn.execute(
+                """
+                SELECT location_id FROM NPC_Schedule 
+                WHERE (char_id = ? OR npc_id = ?) 
+                  AND start_turn_mod <= ? 
+                ORDER BY start_turn_mod DESC 
+                LIMIT 1
+                """,
+                (char_id, char_id, current_turn),
+            ).fetchone()
+        return str(row["location_id"]) if row else None
 
     def set_player_character(self, char_id: str) -> None:
         self.update_game_state(player_char_id=char_id)

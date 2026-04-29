@@ -8,6 +8,7 @@ def build_single_pass_prompt(
     recap_layer: str,
     state_layer: str,
     user_layer: str,
+    max_tokens: int = 20480,
 ) -> str:
     """
     单次提示词（六层结构）：一次性生成剧情文本 + 结构化状态变化。
@@ -16,6 +17,9 @@ def build_single_pass_prompt(
     - 返回必须是“单个 JSON 对象”，不要输出 markdown 代码块。
     - 严格遵守信息隔离：NPC 发言/行为只能基于第二层与第五层显式授权的特殊设定。
     """
+    # 根据 max_tokens 计算目标字数（中文：1 token ≈ 1.5-2 字，预留 200 token 给 JSON 结构）
+    target_words = int((max_tokens - 200) * 1.5)
+    
     return f"""
 你是一个专业的“可互动小说游戏引擎”与“跑团Game Master（GM）”。
 你的核心任务是根据预设的世界观、人物设定以及用户的行动，实时推演并生成高质量的互动剧情。
@@ -53,13 +57,15 @@ def build_single_pass_prompt(
 3) 你必须输出 3 个预设行动选项（choices 数组长度必须为 3）。
 4) 严禁幻觉：不得创造第二层/第三层未出现的关键地点、势力、魔法体系、重要历史事件、关键 NPC。
 5) 信息隔离（极度重要）：NPC 的发言与行为，只能基于第二层公开信息，以及第五层中“该 NPC 已授权的特殊设定 ID”所对应的内容；不得剧透未授权秘密。
+6) 字数要求：final_story 字段的内容应尽可能详细丰富，控制在 {target_words} 字左右。请充分展开描述场景细节、角色心理活动、环境氛围、对话内容和情节发展，确保剧情完整且引人入胜。
+7) 叙事风格：采用沉浸式第一人称视角，注重细节描写和情感表达，让玩家能够身临其境地感受到故事的发展。
 
 请严格按以下 JSON 字段返回：
 {{
   "final_story": "纯文本剧情（可包含 A/B/C 三个选项的自然语言展示）",
   "choices": ["选项1", "选项2", "选项3"],
-  "time_delta": {{"advance_segments": 0, "reason": ""}},
-  "location_delta": {{"new_location": "", "reason": ""}},
+  "time_delta": ["advance_segments": 0, "reason": ""],
+  "location_delta": ["new_location": "", "reason": ""],
   "state_delta": {{
     "changed_characters": [
       {{
@@ -67,14 +73,14 @@ def build_single_pass_prompt(
         "status_tags_add": [],
         "status_tags_remove": [],
         "location_override": "",
-        "relationship_updates": [{{"target_char_id": "", "affinity_delta": 0, "desc_append": ""}}],
+        "relationship_updates": [["target_char_id": "", "affinity_delta": 0, "desc_append": ""],
         "reason": ""
       }}
     ],
-    "unlocked_settings": [{{"setting_id": "", "role_ids": [""], "reason": ""}}],
-    "inventory_delta": [{{"owner_char_id": "", "item_id": "", "quantity_delta": 1, "reason": ""}}]
+    "unlocked_settings": [["setting_id": "", "role_ids": [""]], "reason": ""],
+    "inventory_delta": [["owner_char_id": "", "item_id": "", "quantity_delta": 1, "reason": ""]]
   }},
-  "validation_flags": {{"world_constraint_ok": true, "info_isolation_ok": true, "format_ok": true}}
+  "validation_flags": ["world_constraint_ok": true, "info_isolation_ok": true, "format_ok": true]
 }}
 """.strip()
 

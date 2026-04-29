@@ -1,5 +1,6 @@
 import os
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import settings
@@ -113,6 +114,19 @@ class InteractiveNovelEngine:
             return "move"
         return "dialogue"
 
+    def _load_world_map_desc(self) -> str:
+        """
+        读取静态空间地图描述文件
+        """
+        map_path = str(Path(settings.project_root) / "data" / "world_map_desc.txt")
+        if not os.path.exists(map_path):
+            return "【世界地图】\n- 暂无地图信息"
+        try:
+            with open(map_path, 'r', encoding='utf-8') as f:
+                return f.read().strip()
+        except Exception as e:
+            return f"【世界地图】\n- 读取失败: {str(e)}"
+
     def _format_rules_layer(self) -> str:
         rules = self.sqlite.get_static_rules()
         if not rules:
@@ -120,14 +134,23 @@ class InteractiveNovelEngine:
         return "\n\n".join([f"[{r['rule_id']}]\n{r['content']}" for r in rules])
 
     def _format_base_settings_layer(self) -> str:
+        """
+        格式化基础设定层，包含静态空间地图注入（统一插入到第二层）
+        """
+        # 先加载地图信息
+        world_map = self._load_world_map_desc()
+        
+        # 再加载数据库中的基础设定
         base = self.sqlite.get_base_settings()
         if not base:
-            return "（暂无基础设定）"
-        # 按类别分组输出，保持“纯文本原封不动”原则：content 不改写，仅加最小标头
+            return world_map
+        
         parts: List[str] = []
         for item in base:
             parts.append(f"[{item.get('category','general')}|{item.get('setting_id')}]\n{item.get('content','')}")
-        return "\n\n".join(parts)
+        
+        # 将地图信息作为前缀插入第二层
+        return f"{world_map}\n\n{'\n\n'.join(parts)}"
 
     def _format_special_settings_layer(self, visible_roles: List[str]) -> str:
         rows = self.sqlite.get_special_settings_for_roles(visible_roles)
@@ -159,10 +182,22 @@ class InteractiveNovelEngine:
                 present.append(dict(c))
         return present
 
+    def _get_characters_at_location(self, location_id: str) -> List[str]:
+        """
+        获取指定地点的所有角色ID（动态防瞬移查询）
+        """
+        return self.sqlite.get_characters_at_location(location_id)
+
     def _format_state_layer(self, game_state: Dict[str, Any], present_npcs: List[Dict[str, Any]]) -> str:
         player_char_id = self.sqlite.get_player_character_id()
+        player_location = str(game_state.get("player_location", ""))
         player = self.sqlite.get_character(player_char_id) or {}
         player_tags = json.loads(str(player.get("status_tags", "[]") or "[]"))
+        
+        # 获取当前地点的所有角色（用于防瞬移约束）
+        present_char_ids = self._get_characters_at_location(player_location)
+        present_char_ids_str = ", ".join(present_char_ids) if present_char_ids else "无"
+        
         public_ids = set(self.sqlite.get_public_special_setting_ids())
         npc_lines: List[str] = []
         for npc in present_npcs:
@@ -181,12 +216,72 @@ class InteractiveNovelEngine:
         return (
             f"[时间地点]\n"
             f"month={game_state.get('current_month')} day={game_state.get('current_day')} time_of_day={game_state.get('time_of_day')}\n"
-            f"player_location={game_state.get('player_location')}\n\n"
+            f"player_location={player_location}\n\n"
             f"[玩家]\n"
             f"player_id={player_char_id} status_tags={player_tags}\n\n"
             f"[当前场景NPC]\n{npc_text}\n\n"
-            f"[事件]\n{event_text}"
+            f"[事件]\n{event_text}\n\n"
+            f"[系统强制约束]\n"
+            f"当前你的位置：{player_location}。\n"
+            f"当前场景内仅有以下角色存在：{present_char_ids_str}。\n"
+            f"绝对禁止虚构不在场角色！如果玩家试图与不在列表中的角色互动，必须指出对方不在这里。"
         ).strip()
+
+    def tick_schedule(self) -> None:
+        """
+        后台静默调度器：当 current_turn 增加时触发
+        处理受日程表控制的NPC移动
+        """
+        current_turn = self.sqlite.get_game_state_value("current_turn", 0)
+        
+        # 获取所有受日程表控制的NPC（current_behavior == 'schedule'）
+        schedule_npcs = self.sqlite.get_characters_with_behavior("schedule")
+        
+        for npc in schedule_npcs:
+            char_id = str(npc.get("char_id", ""))
+            current_loc = str(npc.get("current_location", ""))
+            
+            # 获取当前时间刻对应的目标地点
+            target_loc = self.sqlite.get_npc_schedule(char_id, current_turn)
+            
+            # 如果目标地点与当前地点不同，则移动
+            if target_loc and target_loc != current_loc:
+                self.sqlite.update_character_location(char_id, target_loc)
+
+    def parse_movement_json(self, ai_json: Dict[str, Any], game_state: Dict[str, Any]) -> None:
+        """
+        前台AI接管解析器：解析大模型返回的JSON代码块
+        处理玩家移动和NPC行为覆写
+        """
+        # 处理玩家移动
+        location_delta = ai_json.get("location_delta", {})
+        if isinstance(location_delta, dict):
+            new_location = str(location_delta.get("new_location", "") or "")
+            if new_location:
+                # 验证移动是否合法
+                current_loc = str(game_state.get("player_location", ""))
+                if self.location.can_move(current_loc, new_location):
+                    game_state["player_location"] = new_location
+                    
+                    # 更新跟随玩家的NPC位置
+                    following_npcs = self.sqlite.get_characters_with_behavior("following_player")
+                    for npc in following_npcs:
+                        self.sqlite.update_character_location(str(npc.get("char_id", "")), new_location)
+        
+        # 处理NPC行为覆写
+        behavior_overrides = ai_json.get("npc_behavior_override", [])
+        if isinstance(behavior_overrides, list):
+            for override in behavior_overrides:
+                if not isinstance(override, dict):
+                    continue
+                role_id = str(override.get("role_id", ""))
+                new_behavior = str(override.get("new_behavior", ""))
+                new_location = str(override.get("new_location", ""))
+                
+                if role_id and new_behavior:
+                    self.sqlite.update_character_behavior(role_id, new_behavior)
+                    if new_location:
+                        self.sqlite.update_character_location(role_id, new_location)
 
     @staticmethod
     def _ensure_choices(choices: object) -> List[str]:
@@ -256,7 +351,7 @@ class InteractiveNovelEngine:
             if safe_role_ids:
                 self.sqlite.grant_setting_access_many(setting_id, safe_role_ids)
 
-    def process_turn(self, user_action: str, manual_time_advance: int = 0) -> Dict[str, Any]:
+    def process_turn(self, user_action: str, manual_time_advance: int = 0, max_tokens: int = 2048) -> Dict[str, Any]:
         self.bootstrap_demo_data()
         game_state = self.sqlite.get_game_state()
         action_type = self._resolve_action_type(user_action)
@@ -288,8 +383,9 @@ class InteractiveNovelEngine:
             recap_layer=recap_layer,
             state_layer=state_layer,
             user_layer=user_layer,
+            max_tokens=max_tokens,
         )
-        model_resp = self.llm.call_single_pass(prompt, action_payload)
+        model_resp = self.llm.call_single_pass(prompt, action_payload, max_tokens=max_tokens)
         final_story = str(model_resp.get("final_story", "") or "")
         choices = self._ensure_choices(model_resp.get("choices", []))
 
@@ -326,13 +422,25 @@ class InteractiveNovelEngine:
 
         self.sqlite.save_turn("user", user_action, action_type)
         self.sqlite.save_turn("assistant", final_story, "narration")
+        
+        # 时间推进时更新 current_turn 并触发调度器
+        new_turn = int(game_state.get("current_turn", 0)) + 1
+        
         self.sqlite.update_game_state(
             current_month=time_result["month"],
             current_day=time_result["day"],
             time_of_day=time_result["time_of_day"],
             player_location=game_state["player_location"],
             dialogue_actions_since_time_advance=progress["new_dialogue_counter"],
+            current_turn=new_turn,
         )
+        
+        # 如果时间推进了，触发后台调度器
+        if progress["advance_segments"] > 0:
+            self.tick_schedule()
+
+        # 解析AI返回的移动指令
+        self.parse_movement_json(model_resp, game_state)
 
         new_state = self.sqlite.get_game_state()
         fired_events = self.event_bus.evaluate_and_trigger(new_state)
@@ -355,6 +463,171 @@ class InteractiveNovelEngine:
                 "visible_roles": visible_roles,
             },
         }
+
+    def process_turn_stream(self, user_action: str, manual_time_advance: int = 0, max_tokens: int = 2048):
+        """真正的全链路流式处理引擎：边推文字、边拦截JSON、边更数据库"""
+        self.bootstrap_demo_data()
+        game_state = self.sqlite.get_game_state()
+        action_type = self._resolve_action_type(user_action)
+        action_payload = user_action
+
+        # 1. 移动校验
+        if action_type == "move":
+            target = user_action.replace("/move ", "", 1).strip()
+            can_move = self.location.can_move(game_state["player_location"], target)
+            if not can_move:
+                target = self.location.fallback_location(game_state["player_location"])
+                action_payload = f"尝试移动失败，改为前往 {target}"
+            game_state["player_location"] = target
+
+        present_npcs = self._get_present_npcs(game_state)
+        player_char_id = self.sqlite.get_player_character_id()
+        visible_roles = [player_char_id] + [str(n.get("char_id", "")) for n in present_npcs if str(n.get("char_id", ""))]
+
+        # 2. 构建提示词
+        prompt = self._build_prompt_for_turn(user_action, max_tokens)
+# ====== 新增：强力格式护栏（强迫AI分离文字和JSON） ======
+        prompt += """
+        
+        ⚠️ 【最后强调：绝对的旁白视角限制】 ⚠️
+        你现在的叙述视角死死绑定在“我”的认知里！
+        面对系统状态中标记为“陌生人”或尚未自我介绍的NPC，你在接下来的描写中，绝对禁止以任何形式泄露其真实姓名，只能描写外貌！
+        ⚠️ 【最高级强制格式指令】 ⚠️
+        你的回复必须严格遵循以下两段式结构，绝对不能错乱，绝对不能把剧情写在 JSON 的字段里！
+
+        （在这里直接输出精彩的小说剧情文本，不需要任何标题、前言或说明）
+
+        ```json
+        {
+          "choices": ["选项1", "选项2", "选项3"],
+          "location_delta": {"new_location": "合法的地点ID", "reason": "..."},
+          "state_delta": {"changed_characters": [], "unlocked_settings": []},
+          "time_delta": {"advance_segments": 1, "reason": "..."}
+        }
+        ```
+        """
+        # =======================================================
+        # 3. 滑动窗口流拦截逻辑
+        text_buffer = ""
+        json_buffer = ""
+        is_json_mode = False
+        final_story_for_db = "" # 用于存入数据库的历史记录
+
+        # 调用 api_caller 中的真实流！
+        for chunk in self.llm._chat_stream(prompt, temperature=0.7, max_tokens=max_tokens):
+            if not is_json_mode:
+                text_buffer += chunk
+                if "```json" in text_buffer:
+                    parts = text_buffer.split("```json")
+                    if parts[0]:
+                        final_story_for_db += parts[0]
+                        yield parts[0]
+                    is_json_mode = True
+                    json_buffer = parts[1]
+                    text_buffer = ""
+                else:
+                    if len(text_buffer) > 7:
+                        safe_text = text_buffer[:-7]
+                        final_story_for_db += safe_text
+                        yield safe_text
+                        text_buffer = text_buffer[-7:]
+            else:
+                json_buffer += chunk
+
+        if not is_json_mode and text_buffer:
+            final_story_for_db += text_buffer
+            yield text_buffer
+
+        # 4. 后端静默解析 JSON 并更新核心数据库
+        if is_json_mode:
+            json_str = json_buffer.split("```")[0].strip()
+            try:
+                parsed_data = json.loads(json_str)
+                choices = self._ensure_choices(parsed_data.get("choices", []))
+                
+                # --- 开始执行严格的数据库更新 ---
+                location_delta = parsed_data.get("location_delta", {}) if isinstance(parsed_data.get("location_delta", {}), dict) else {}
+                suggested_loc = str(location_delta.get("new_location", "") or "")
+                if action_type != "move":
+                    new_loc, _ = self._validate_location_delta(str(game_state["player_location"]), suggested_loc)
+                    if new_loc:
+                        game_state["player_location"] = new_loc
+
+                progress = compute_time_progress(
+                    action_type=action_type,
+                    dialogue_actions_since_time_advance=int(game_state["dialogue_actions_since_time_advance"]),
+                    manual_advance=manual_time_advance,
+                )
+                time_result = advance_time(
+                    month=int(game_state["current_month"]),
+                    day=int(game_state["current_day"]),
+                    time_of_day=str(game_state["time_of_day"]),
+                    steps=int(progress["advance_segments"]),
+                )
+
+                state_delta = parsed_data.get("state_delta", {}) if isinstance(parsed_data.get("state_delta", {}), dict) else {}
+                self._apply_state_delta(state_delta, present_role_ids=visible_roles)
+
+                self.sqlite.save_turn("user", user_action, action_type)
+                self.sqlite.save_turn("assistant", final_story_for_db.strip(), "narration")
+
+                new_turn = int(game_state.get("current_turn", 0)) + 1
+                self.sqlite.update_game_state(
+                    current_month=time_result["month"],
+                    current_day=time_result["day"],
+                    time_of_day=time_result["time_of_day"],
+                    player_location=game_state["player_location"],
+                    dialogue_actions_since_time_advance=progress["new_dialogue_counter"],
+                    current_turn=new_turn,
+                )
+
+                if progress["advance_segments"] > 0:
+                    self.tick_schedule()
+
+                self.parse_movement_json(parsed_data, game_state)
+                new_state = self.sqlite.get_game_state()
+                self.event_bus.evaluate_and_trigger(new_state)
+                self._maybe_compact_history()
+
+                # 将选项以特殊标记推送给前端渲染按钮
+                if choices:
+                    yield "\n\n[CHOICES]" + json.dumps(choices, ensure_ascii=False)
+
+            except Exception as e:
+                print(f"后端解析 JSON 失败: {e}\n原文: {json_str}")
+                yield "\n\n[CHOICES]" + json.dumps(["继续观察", "主动交涉", "保持现状"], ensure_ascii=False)
+
+    def _build_prompt_for_turn(self, user_action: str, max_tokens: int = 2048) -> str:
+        """构建回合提示词（供流式调用使用）"""
+        self.bootstrap_demo_data()
+        game_state = self.sqlite.get_game_state()
+        
+        # 解析用户行动
+        action_type = self._resolve_action_type(user_action)
+        action_payload = user_action
+        
+        # 获取当前在场NPC
+        present_npcs = self._get_present_npcs(game_state)
+        player_char_id = self.sqlite.get_player_character_id()
+        visible_roles = [player_char_id] + [str(n.get("char_id", "")) for n in present_npcs if str(n.get("char_id", ""))]
+        
+        # 构建各层提示词
+        rules_layer = self._format_rules_layer()
+        base_settings_layer = self._format_base_settings_layer()
+        special_settings_layer = self._format_special_settings_layer(visible_roles)
+        recap_layer = self._format_recap_layer()
+        state_layer = self._format_state_layer(game_state, present_npcs)
+        user_layer = f"玩家行动：{action_payload}"
+        
+        return build_single_pass_prompt(
+            rules_layer=rules_layer,
+            base_settings_layer=base_settings_layer,
+            special_settings_layer=special_settings_layer,
+            recap_layer=recap_layer,
+            state_layer=state_layer,
+            user_layer=user_layer,
+            max_tokens=max_tokens,
+        )
 
     def stream_turn(self, user_action: str, manual_time_advance: int = 0):
         result = self.process_turn(user_action=user_action, manual_time_advance=manual_time_advance)
