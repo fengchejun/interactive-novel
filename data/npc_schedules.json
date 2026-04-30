@@ -1,0 +1,52 @@
+{
+  "horikita": {
+    "name": "堀北铃音",
+    "tags": ["气质清冷", "独来独往", "成绩优异"],
+    "initial_location": "classroom_1d",
+    "schedule": {
+      "morning": "classroom_1d",
+      "afternoon": "library",
+      "night": "dorm_student"
+    }
+  },
+  "karuizawa": {
+    "name": "轻井泽惠",
+    "tags": ["时尚", "辣妹", "看似开朗"],
+    "initial_location": "keyaki_mall",
+    "schedule": {
+      "morning": "classroom_1d",
+      "afternoon": "keyaki_mall",
+      "night": "dorm_student"
+    }
+  },
+  "chabashira": {
+    "name": "茶柱佐枝",
+    "tags": ["冷酷", "班主任", "烟瘾"],
+    "initial_location": "admin_office",
+    "schedule": {
+      "morning": "admin_office",
+      "afternoon": "classroom_1d",
+      "night": "dorm_staff"
+    }
+  },
+  "hirata": {
+    "name": "平田洋介",
+    "tags": ["热情", "社交达人", "成绩优秀"],
+    "initial_location": "sports_field",
+    "schedule": {
+      "morning": "classroom_1d",
+      "afternoon": "sports_field",
+      "night": "dorm_student"
+    }
+  },
+  "lia": {
+    "name": "莉亚",
+    "tags": ["温柔", "村民", "善良"],
+    "initial_location": "town_square",
+    "schedule": {
+      "morning": "town_square",
+      "afternoon": "market",
+      "night": "village_house"
+    }
+  }
+}

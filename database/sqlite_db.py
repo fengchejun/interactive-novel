@@ -42,6 +42,12 @@ class SQLiteDB:
                     current_turn INTEGER NOT NULL DEFAULT 0
                 );
 
+                CREATE TABLE IF NOT EXISTS Locations (
+                    location_id TEXT PRIMARY KEY,
+                    location_name TEXT NOT NULL,
+                    description TEXT
+                );
+
                 CREATE TABLE IF NOT EXISTS Characters (
                     char_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -294,19 +300,20 @@ class SQLiteDB:
                 ).fetchall()
         return [dict(r) for r in rows]
 
-    def upsert_character(self, char_id: str, name: str, location: str, status_tags: List[str], known_info: List[str]) -> None:
+    def upsert_character(self, char_id: str, name: str, location: str, status_tags: List[str], known_info: List[str], current_behavior: str = 'schedule') -> None:
         with self._conn() as conn:
             conn.execute(
                 """
-                INSERT INTO Characters (char_id, name, current_location, status_tags, known_info)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO Characters (char_id, name, current_location, status_tags, known_info, current_behavior)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(char_id) DO UPDATE SET
                     name=excluded.name,
                     current_location=excluded.current_location,
                     status_tags=excluded.status_tags,
-                    known_info=excluded.known_info
+                    known_info=excluded.known_info,
+                    current_behavior=excluded.current_behavior
                 """,
-                (char_id, name, location, json.dumps(status_tags, ensure_ascii=False), json.dumps(known_info, ensure_ascii=False)),
+                (char_id, name, location, json.dumps(status_tags, ensure_ascii=False), json.dumps(known_info, ensure_ascii=False), current_behavior),
             )
 
     def get_character(self, char_id: str) -> Optional[Dict[str, Any]]:
@@ -363,14 +370,48 @@ class SQLiteDB:
         """
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT char_id, name, current_location FROM Characters WHERE current_behavior = ?",
+                "SELECT char_id, name, current_location, status_tags, known_info FROM Characters WHERE current_behavior = ?",
                 (behavior,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def location_exists(self, location_id: str) -> bool:
+        """
+        检查地点是否存在于数据库中
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM Locations WHERE location_id = ?",
+                (location_id,),
+            ).fetchone()
+        return row is not None
+
+    def upsert_location(self, location_id: str, location_name: str, description: str = "") -> None:
+        """
+        插入或更新地点
+        """
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO Locations (location_id, location_name, description)
+                VALUES (?, ?, ?)
+                """,
+                (location_id, location_name, description),
+            )
+
+    def get_all_locations(self) -> List[Dict[str, Any]]:
+        """
+        获取所有地点
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT location_id, location_name, description FROM Locations"
             ).fetchall()
         return [dict(r) for r in rows]
 
     def get_npc_schedule(self, char_id: str, current_turn: int) -> Optional[str]:
         """
-        获取NPC在当前时间刻的目标地点
+        获取NPC在当前时间刻的目标地点（按回合数）
         """
         with self._conn() as conn:
             # 优先使用新字段，兼容旧字段
@@ -385,6 +426,45 @@ class SQLiteDB:
                 (char_id, char_id, current_turn),
             ).fetchone()
         return str(row["location_id"]) if row else None
+
+    def get_npc_schedule_location(self, char_id: str, time_of_day: str) -> Optional[str]:
+        """
+        获取NPC在指定时间段的目标地点（按 time_of_day）
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT location_id FROM NPC_Schedule 
+                WHERE (char_id = ? OR npc_id = ?) 
+                  AND time_of_day = ?
+                ORDER BY id DESC 
+                LIMIT 1
+                """,
+                (char_id, char_id, time_of_day),
+            ).fetchone()
+        return str(row["location_id"]) if row else None
+
+    def upsert_npc_schedule(self, char_id: str, time_of_day: str, location_id: str) -> None:
+        """
+        插入或更新 NPC 日程安排
+        """
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO NPC_Schedule (char_id, npc_id, time_of_day, location_id)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(char_id, time_of_day) DO UPDATE SET
+                    location_id=excluded.location_id
+                """,
+                (char_id, char_id, time_of_day, location_id),
+            )
+
+    def clear_npc_schedule(self) -> None:
+        """
+        清空 NPC 日程表（用于重新导入配置）
+        """
+        with self._conn() as conn:
+            conn.execute("DELETE FROM NPC_Schedule")
 
     def set_player_character(self, char_id: str) -> None:
         self.update_game_state(player_char_id=char_id)

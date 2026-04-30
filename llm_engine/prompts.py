@@ -60,12 +60,23 @@ def build_single_pass_prompt(
 6) 字数要求：final_story 字段的内容应尽可能详细丰富，控制在 {target_words} 字左右。请充分展开描述场景细节、角色心理活动、环境氛围、对话内容和情节发展，确保剧情完整且引人入胜。
 7) 叙事风格：采用沉浸式第一人称视角，注重细节描写和情感表达，让玩家能够身临其境地感受到故事的发展。
 
-请严格按以下 JSON 字段返回：
+[时间系统说明]
+- 时间片段定义：morning → noon → afternoon → dusk → night → late_night（共6段）
+- 时间换算：6段 = 1天，推进超过6段会自动进位到下一天
+- advance_segments: 建议推进的时间片段数（0-12）。0=不推进，1=推进一个时间段，6=推进一天，7=推进一天加一个时间段。
+- 当发生以下情况时可以建议推进时间：角色进行了长时间对话/活动、场景切换或旅行、剧情需要时间流逝。
+- 注意：你建议的 advance_segments 会直接覆盖后端规则，成为最终的时间推进量。
+
+[地点移动说明]
+- new_location: 建议玩家移动到的新地点ID（必须是第二层设定中存在的合法地点）。
+- 移动必须符合地理连通性约束，非法移动将被拒绝。
+
+请严格按以下 JSON 格式返回：
 {{
   "final_story": "纯文本剧情（可包含 A/B/C 三个选项的自然语言展示）",
   "choices": ["选项1", "选项2", "选项3"],
-  "time_delta": ["advance_segments": 0, "reason": ""],
-  "location_delta": ["new_location": "", "reason": ""],
+  "time_delta": {{"advance_segments": 0, "reason": ""}},
+  "location_delta": {{"new_location": "", "reason": ""}},
   "state_delta": {{
     "changed_characters": [
       {{
@@ -73,14 +84,15 @@ def build_single_pass_prompt(
         "status_tags_add": [],
         "status_tags_remove": [],
         "location_override": "",
-        "relationship_updates": [["target_char_id": "", "affinity_delta": 0, "desc_append": ""],
+        "behavior_override": "",
+        "relationship_updates": [{{"target_char_id": "", "affinity_delta": 0, "desc_append": ""}}],
         "reason": ""
       }}
     ],
-    "unlocked_settings": [["setting_id": "", "role_ids": [""]], "reason": ""],
-    "inventory_delta": [["owner_char_id": "", "item_id": "", "quantity_delta": 1, "reason": ""]]
+    "unlocked_settings": [{{"setting_id": "", "role_ids": [""]}}],
+    "inventory_delta": [{{"owner_char_id": "", "item_id": "", "quantity_delta": 1, "reason": ""}}]
   }},
-  "validation_flags": ["world_constraint_ok": true, "info_isolation_ok": true, "format_ok": true]
+  "validation_flags": {{"world_constraint_ok": true, "info_isolation_ok": true, "format_ok": true}}
 }}
 """.strip()
 
@@ -141,6 +153,10 @@ def build_second_pass_prompt(
 
 [当前状态]
 {state_snapshot}
+
+[时间系统说明]
+- advance_segments: 建议推进的时间片段数（0-3）。0=不推进，1=推进一个时间段。
+- 当角色进行长时间活动、场景切换或剧情需要时可以建议推进时间。
 
 请以 JSON 输出：
 {{

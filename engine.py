@@ -48,12 +48,116 @@ class InteractiveNovelEngine:
                 "geography",
                 "主要地点：start_village（起始村庄）、town_square（城镇广场）、forest_edge（森林边缘）、old_ruins（旧遗迹）。",
             )
+        
+        # 从 world_map_desc.txt 提取地点并导入数据库
+        self._import_locations_from_desc()
+
+    def _import_locations_from_desc(self) -> None:
+        """
+        从 world_map_desc.txt 提取所有由英文小括号括住的英文字段作为地点
+        只提取英文ID，不提取中文名（AI返回的是纯英文名）
+        """
+        import re
+        
+        desc_path = str(Path(settings.project_root) / "data" / "world_map_desc.txt")
+        
+        if not os.path.exists(desc_path):
+            print(f"警告：世界地图描述文件不存在: {desc_path}")
+            return
+        
+        try:
+            with open(desc_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # 提取所有由英文小括号括住的英文字段
+            # 匹配模式：(location_id) 其中 location_id 只包含小写字母、数字和下划线
+            pattern = r'\(([a-z0-9_]+)\)'
+            matches = re.findall(pattern, content)
+            
+            # 去重
+            unique_locations = list(set(matches))
+            
+            # 插入数据库（只使用英文ID作为location_name）
+            for loc_id in unique_locations:
+                self.sqlite.upsert_location(loc_id, loc_id)
+            
+            print(f"[OK] 成功从 world_map_desc.txt 导入 {len(unique_locations)} 个地点")
+            print(f"     地点列表: {', '.join(sorted(unique_locations))}")
+            
+        except Exception as e:
+            print(f"[ERROR] 导入地点失败: {str(e)}")
 
     def _ensure_player_character(self) -> None:
         if self.sqlite.get_character(self.PLAYER_ID):
             return
-        self.sqlite.upsert_character(self.PLAYER_ID, "玩家", "start_village", ["正常"], ["all"])
-        self.sqlite.upsert_character("lia", "莉亚", "town_square", ["冷静"], ["all"])
+        
+        # 使用故事设定中的初始地点：campus_gate（正门及周边）
+        self.sqlite.upsert_character(self.PLAYER_ID, "玩家", "campus_gate", ["正常"], ["all"])
+        
+        # 从 JSON 配置文件导入 NPC 数据
+        self._load_npc_configs()
+
+    def _load_npc_configs(self) -> None:
+        """
+        从 JSON 配置文件加载 NPC 初始状态和日常作息
+        """
+        config_path = str(Path(settings.project_root) / "data" / "npc_schedules.json")
+        
+        if not os.path.exists(config_path):
+            print(f"警告：NPC 配置文件不存在: {config_path}")
+            return
+        
+        try:
+            with open(config_path, 'r', encoding='utf-8') as f:
+                npc_configs = json.load(f)
+            
+            # 清空旧的作息表数据，防止重复
+            self.sqlite.clear_npc_schedule()
+            
+            for char_id, config in npc_configs.items():
+                name = str(config.get("name", char_id))
+                tags = config.get("tags", [])
+                initial_location = str(config.get("initial_location", "start_village"))
+                schedule = config.get("schedule", {})
+                
+                # 检查角色是否已存在
+                existing_char = self.sqlite.get_character(char_id)
+                
+                if existing_char:
+                    # 如果角色已存在，更新 tags，但保留当前位置
+                    current_location = str(existing_char.get("current_location", initial_location))
+                    existing_tags = json.loads(str(existing_char.get("status_tags", "[]")))
+                    # 合并 tags（保留原有的，添加新的）
+                    new_tags = list(set(existing_tags + tags))
+                    known_info = json.loads(str(existing_char.get("known_info", "[]")))
+                    
+                    self.sqlite.upsert_character(
+                        char_id=char_id,
+                        name=name,
+                        location=current_location,
+                        status_tags=new_tags,
+                        known_info=known_info,
+                        current_behavior="schedule"
+                    )
+                else:
+                    # 新建角色
+                    self.sqlite.upsert_character(
+                        char_id=char_id,
+                        name=name,
+                        location=initial_location,
+                        status_tags=tags,
+                        known_info=["all"],
+                        current_behavior="schedule"
+                    )
+                
+                # 插入作息表数据
+                for time_of_day, location_id in schedule.items():
+                    self.sqlite.upsert_npc_schedule(char_id, time_of_day, location_id)
+            
+            print(f"✓ 成功导入 {len(npc_configs)} 个 NPC 配置")
+            
+        except Exception as e:
+            print(f"错误：加载 NPC 配置失败: {e}")
 
     def start_game(self, name: str, identity: str, initial_location: str, public_background: str, secret: str) -> Dict[str, Any]:
         self._initialize_base_data()
@@ -229,10 +333,10 @@ class InteractiveNovelEngine:
 
     def tick_schedule(self) -> None:
         """
-        后台静默调度器：当 current_turn 增加时触发
-        处理受日程表控制的NPC移动
+        后台静默调度器：时间推进时自动移动 NPC
         """
-        current_turn = self.sqlite.get_game_state_value("current_turn", 0)
+        game_state = self.sqlite.get_game_state()
+        current_time_of_day = str(game_state.get("time_of_day", "morning"))
         
         # 获取所有受日程表控制的NPC（current_behavior == 'schedule'）
         schedule_npcs = self.sqlite.get_characters_with_behavior("schedule")
@@ -241,12 +345,21 @@ class InteractiveNovelEngine:
             char_id = str(npc.get("char_id", ""))
             current_loc = str(npc.get("current_location", ""))
             
-            # 获取当前时间刻对应的目标地点
-            target_loc = self.sqlite.get_npc_schedule(char_id, current_turn)
+            # 查询该 NPC 在当前 time_of_day 应该在哪
+            target_loc = self.sqlite.get_npc_schedule_location(char_id, current_time_of_day)
             
             # 如果目标地点与当前地点不同，则移动
             if target_loc and target_loc != current_loc:
-                self.sqlite.update_character_location(char_id, target_loc)
+                status_tags = json.loads(str(npc.get("status_tags", "[]")))
+                known_info = json.loads(str(npc.get("known_info", "[]")))
+                self.sqlite.upsert_character(
+                    char_id=char_id,
+                    name=str(npc.get("name")),
+                    location=target_loc,
+                    status_tags=status_tags,
+                    known_info=known_info,
+                    current_behavior="schedule"
+                )
 
     def parse_movement_json(self, ai_json: Dict[str, Any], game_state: Dict[str, Any]) -> None:
         """
@@ -258,9 +371,8 @@ class InteractiveNovelEngine:
         if isinstance(location_delta, dict):
             new_location = str(location_delta.get("new_location", "") or "")
             if new_location:
-                # 验证移动是否合法
-                current_loc = str(game_state.get("player_location", ""))
-                if self.location.can_move(current_loc, new_location):
+                # 验证移动是否合法：检查地点是否存在于数据库中
+                if self.sqlite.location_exists(new_location):
                     game_state["player_location"] = new_location
                     
                     # 更新跟随玩家的NPC位置
@@ -318,14 +430,22 @@ class InteractiveNovelEngine:
             for t in add_tags:
                 if t not in next_tags:
                     next_tags.append(t)
-            loc_override = str(ch.get("location_override", "") or "").strip()
-            next_loc = loc_override or str(existing.get("current_location", "") or "")
+            # 关闭强制设置NPC位置功能
+            # loc_override = str(ch.get("location_override", "") or "").strip()
+            # next_loc = loc_override or str(existing.get("current_location", "") or "")
+            next_loc = str(existing.get("current_location", "") or "")
+            
+            # 处理行为覆写
+            behavior_override = str(ch.get("behavior_override", "") or "").strip()
+            next_behavior = behavior_override or str(existing.get("current_behavior", "schedule"))
+            
             self.sqlite.upsert_character(
                 char_id=str(existing.get("char_id")),
                 name=str(existing.get("name")),
                 location=next_loc,
                 status_tags=next_tags,
                 known_info=json.loads(str(existing.get("known_info", "[]") or "[]")),
+                current_behavior=next_behavior,
             )
             # 关系更新（对玩家/目标的亲密度）
             for rel in ch.get("relationship_updates", []) or []:
@@ -385,29 +505,54 @@ class InteractiveNovelEngine:
             user_layer=user_layer,
             max_tokens=max_tokens,
         )
+        
+        # ====== 日志记录：打印发送给AI的完整提示词 ======
+        print("\n" + "="*80)
+        print("【发送给 AI 的完整提示词】")
+        print("="*80)
+        print(prompt)
+        print("="*80 + "\n")
+        
         model_resp = self.llm.call_single_pass(prompt, action_payload, max_tokens=max_tokens)
+        
+        # ====== 日志记录：打印AI返回的完整JSON ======
+        print("\n" + "="*80)
+        print("【AI 返回的完整 JSON 响应】")
+        print("="*80)
+        print(json.dumps(model_resp, ensure_ascii=False, indent=2))
+        print("="*80 + "\n")
+        
         final_story = str(model_resp.get("final_story", "") or "")
         choices = self._ensure_choices(model_resp.get("choices", []))
 
-        # 地点变化：move 指令优先由后端裁决；对话回合允许模型建议，但必须可达
+        # 地点变化：move 指令优先由后端裁决；对话回合允许模型建议，检查地点是否存在于数据库中
         location_delta = model_resp.get("location_delta", {}) if isinstance(model_resp.get("location_delta", {}), dict) else {}
         suggested_loc = str(location_delta.get("new_location", "") or "")
         loc_reason = str(location_delta.get("reason", "") or "")
-        if action_type != "move":
-            new_loc, loc_err = self._validate_location_delta(str(game_state["player_location"]), suggested_loc)
-            if loc_err:
-                loc_reason = (loc_reason + ("；" if loc_reason else "") + loc_err).strip()
-            if new_loc:
-                game_state["player_location"] = new_loc
+        if action_type != "move" and suggested_loc:
+            # 使用数据库检查地点是否存在，而不是图连通性
+            if self.sqlite.location_exists(suggested_loc):
+                game_state["player_location"] = suggested_loc
+            else:
+                loc_reason = (loc_reason + ("；" if loc_reason else "") + f"无效地点: {suggested_loc}").strip()
 
-        # 时间推进：仍以“后端规则”为准（3次对话或1次移动推进），模型 reason 仅作解释
-        progress = compute_time_progress(
-            action_type=action_type,
-            dialogue_actions_since_time_advance=int(game_state["dialogue_actions_since_time_advance"]),
-            manual_advance=manual_time_advance,
-        )
+        # 时间推进：AI建议优先覆盖，无AI建议时使用后端规则
         time_delta = model_resp.get("time_delta", {}) if isinstance(model_resp.get("time_delta", {}), dict) else {}
         time_reason = str(time_delta.get("reason", "") or "")
+        
+        # 获取AI建议的推进段数
+        ai_advance = int(time_delta.get("advance_segments", 0) or 0)
+        
+        if ai_advance > 0:
+            # AI建议覆盖后端计算
+            progress = {"advance_segments": ai_advance, "new_dialogue_counter": 0}
+        else:
+            # 无AI建议时使用后端规则
+            progress = compute_time_progress(
+                action_type=action_type,
+                dialogue_actions_since_time_advance=int(game_state["dialogue_actions_since_time_advance"]),
+                manual_advance=manual_time_advance,
+            )
 
         time_result = advance_time(
             month=int(game_state["current_month"]),
@@ -426,6 +571,14 @@ class InteractiveNovelEngine:
         # 时间推进时更新 current_turn 并触发调度器
         new_turn = int(game_state.get("current_turn", 0)) + 1
         
+        # 先解析AI返回的移动指令（必须在 update_game_state 之前）
+        self.parse_movement_json(model_resp, game_state)
+        
+        # 如果时间推进了，触发后台调度器
+        if progress["advance_segments"] > 0:
+            self.tick_schedule()
+        
+        # 最后更新游戏状态到数据库
         self.sqlite.update_game_state(
             current_month=time_result["month"],
             current_day=time_result["day"],
@@ -434,13 +587,6 @@ class InteractiveNovelEngine:
             dialogue_actions_since_time_advance=progress["new_dialogue_counter"],
             current_turn=new_turn,
         )
-        
-        # 如果时间推进了，触发后台调度器
-        if progress["advance_segments"] > 0:
-            self.tick_schedule()
-
-        # 解析AI返回的移动指令
-        self.parse_movement_json(model_resp, game_state)
 
         new_state = self.sqlite.get_game_state()
         fired_events = self.event_bus.evaluate_and_trigger(new_state)
@@ -543,6 +689,14 @@ class InteractiveNovelEngine:
             json_str = json_buffer.split("```")[0].strip()
             try:
                 parsed_data = json.loads(json_str)
+                
+                # ====== 日志记录：打印AI返回的完整JSON ======
+                print("\n" + "="*80)
+                print("【AI 返回的完整 JSON 响应 (流式)】")
+                print("="*80)
+                print(json.dumps(parsed_data, ensure_ascii=False, indent=2))
+                print("="*80 + "\n")
+                
                 choices = self._ensure_choices(parsed_data.get("choices", []))
                 
                 # --- 开始执行严格的数据库更新 ---

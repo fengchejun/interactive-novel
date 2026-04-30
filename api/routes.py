@@ -43,17 +43,20 @@ def get_game_status() -> dict:
     if player_char_id == "role_player":
         char = engine.sqlite.get_character("role_player")
         if not char:
-            return {"has_save": False, "player_char_id": None, "player_name": None, "current_location": None}
+            return {"has_save": False, "player_char_id": None, "player_name": None, "current_location": None, "current_month": None, "current_day": None, "time_of_day": None}
     char = engine.sqlite.get_character(player_char_id)
     if char:
-        location_id = engine.sqlite.get_game_state_value("current_location_id", "start_village")
+        game_state = engine.sqlite.get_game_state()
         return {
             "has_save": True,
             "player_char_id": player_char_id,
             "player_name": char.get("name", "未知"),
-            "current_location": location_id
+            "current_location": game_state.get("player_location", "start_village"),
+            "current_month": game_state.get("current_month", 1),
+            "current_day": game_state.get("current_day", 1),
+            "time_of_day": game_state.get("time_of_day", "morning")
         }
-    return {"has_save": False, "player_char_id": None, "player_name": None, "current_location": None}
+    return {"has_save": False, "player_char_id": None, "player_name": None, "current_location": None, "current_month": None, "current_day": None, "time_of_day": None}
 
 
 @router.get("/game/history")
@@ -149,7 +152,7 @@ def demo_page() -> str:
     #choices { margin-top: 15px; }
     .choice-btn { background: #f8f9fa; color: #333; border: 1px solid #ddd; padding: 12px 20px; margin-right: 10px; margin-bottom: 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: all 0.2s; }
     .choice-btn:hover { background: #e8f4fd; border-color: #4a90d9; }
-    .status-bar { background: #e8f4fd; padding: 12px 15px; border-radius: 6px; margin-bottom: 15px; font-size: 13px; color: #336699; display: flex; justify-content: space-between; }
+    .status-bar { background: #e8f4fd; padding: 12px 15px; border-radius: 6px; margin-bottom: 15px; font-size: 13px; color: #336699; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
     .mode-badge { display: inline-block; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; }
     .mode-existing { background: #d4edda; color: #155724; }
     .mode-created { background: #fff3cd; color: #856404; }
@@ -216,6 +219,7 @@ def demo_page() -> str:
   <div id="gameArea" class="panel">
     <div class="status-bar">
       <span id="playerInfo">玩家：未知</span>
+      <span id="timeInfo">时间：第1月第1天 早晨</span>
       <span id="locationInfo">位置：未知</span>
       <button onclick="backToMenu()" style="background: #999; padding: 6px 12px; font-size: 12px;">返回主菜单</button>
     </div>
@@ -373,6 +377,20 @@ def demo_page() -> str:
       showMenu();
     }
     
+    const TIME_SEGMENT_NAMES = {
+      "morning": "早晨",
+      "noon": "中午",
+      "afternoon": "下午",
+      "dusk": "黄昏",
+      "night": "夜晚",
+      "late_night": "深夜"
+    };
+    
+    function formatTimeDisplay(month, day, timeOfDay) {
+      const timeName = TIME_SEGMENT_NAMES[timeOfDay] || timeOfDay;
+      return '第' + month + '月第' + day + '天 ' + timeName;
+    }
+    
     async function continueGame() {
       const res = await fetch('/game/status');
       const status = await res.json();
@@ -389,6 +407,7 @@ def demo_page() -> str:
       document.getElementById('startArea').style.display = 'none';
       document.getElementById('gameArea').style.display = 'block';
       document.getElementById('playerInfo').textContent = '玩家：' + playerName;
+      document.getElementById('timeInfo').textContent = '时间：' + formatTimeDisplay(status.current_month, status.current_day, status.time_of_day);
       document.getElementById('locationInfo').textContent = '位置：' + status.current_location;
       document.getElementById('choices').innerHTML = '';
       
@@ -456,10 +475,14 @@ def demo_page() -> str:
         '<p>角色姓名: ' + result.player_name + '</p>' +
         '<p>当前位置: ' + result.current_location + '</p>';
       
+      const statusRes = await fetch('/game/status');
+      const status = await statusRes.json();
+      
       document.getElementById('startArea').style.display = 'none';
       document.getElementById('gameArea').style.display = 'block';
       document.getElementById('playerInfo').textContent = '玩家：' + playerName;
-      document.getElementById('locationInfo').textContent = '位置：' + result.current_location;
+      document.getElementById('timeInfo').textContent = '时间：' + formatTimeDisplay(status.current_month, status.current_day, status.time_of_day);
+      document.getElementById('locationInfo').textContent = '位置：' + status.current_location;
       document.getElementById('dialogHistory').innerHTML = '';
       document.getElementById('choices').innerHTML = '';
       
@@ -563,10 +586,15 @@ def demo_page() -> str:
             const choices = JSON.parse(choicesJson);
             isTurnComplete = true;
             // 等待队列清空后显示选项
-            waitForQueueEmpty().then(() => {
+            waitForQueueEmpty().then(async () => {
               addDialogEntry('narrator', '', displayText);
               const currentDiv = document.getElementById('currentDialog');
               if (currentDiv) currentDiv.innerHTML = '';
+              
+              const statusRes = await fetch('/game/status');
+              const status = await statusRes.json();
+              document.getElementById('timeInfo').textContent = '时间：' + formatTimeDisplay(status.current_month, status.current_day, status.time_of_day);
+              document.getElementById('locationInfo').textContent = '位置：' + status.current_location;
               
               const choicesDiv = document.getElementById('choices');
               if (choices && choices.length > 0) {

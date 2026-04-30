@@ -13,17 +13,27 @@ def advance_time(month: int, day: int, time_of_day: str, steps: int) -> Dict[str
     except ValueError:
         idx = 0
 
-    for _ in range(steps):
-        idx += 1
-        if idx >= len(TIME_SEGMENTS):
-            idx = 0
-            day += 1
-            if day > 30:
-                day = 1
-                month += 1
-                if month > 12:
-                    month = 1
-    return {"month": month, "day": day, "time_of_day": TIME_SEGMENTS[idx]}
+    # 计算总段数：当前段索引 + 推进段数
+    total_segments = idx + steps
+    
+    # 计算天数增加：每6段=1天，超过6段的部分进天数
+    days_to_add = total_segments // len(TIME_SEGMENTS)
+    remaining_segments = total_segments % len(TIME_SEGMENTS)
+    
+    # 如果刚好整除（remaining_segments == 0），说明推进后正好到下一天的开始
+    if remaining_segments == 0:
+        days_to_add -= 1
+        remaining_segments = len(TIME_SEGMENTS)
+    
+    # 更新日期
+    day += days_to_add
+    while day > 30:
+        day -= 30
+        month += 1
+        while month > 12:
+            month -= 12
+    
+    return {"month": month, "day": day, "time_of_day": TIME_SEGMENTS[remaining_segments - 1]}
 
 
 def compute_time_progress(
