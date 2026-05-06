@@ -5,11 +5,11 @@
 "name": "绫小路清隆",
 "current_location_id": "none",
 "status_tags": ["normal"],
-"public_info": ["男，高度育成高等学校D班学生。外貌普通，黑发短发，平时面无表情，存在感低。表面性格低调避事，说话简短平淡，偶尔有冷幽默，擅长读书，偶尔会去图书馆，常单独行动。"],
+"public_info": ["男，高度育成高等学校D班学生。外貌出众，称得上是年级前列的帅哥，黑发短发，平时面无表情，存在感低。表面性格低调避事，说话简短平淡，偶尔有冷幽默，擅长读书，偶尔会去图书馆，常单独行动。"],
 "secret_info": [
 {
 "info_id": "katsuragi_secret_001",
-"content": "真实身份为White Room第四期学生，被奉为完美成功范本，父亲是绫小路笃臣，与White Room及校方高层有深层关联。",
+"content": "真实身份为White Room第四期学生，在入学前从未踏出过White Room，没有正常学生的经历。被奉为完美成功范本，父亲是绫小路笃臣，是White Room的创办者，校方高层有深层关联。",
 "known_by": ["katsuragi_kiyotaka", "sakuragin_arisa"]
 },
 {
@@ -19,12 +19,17 @@
 },
 {
 "info_id": "katsuragi_secret_003",
-"content": "拥有极强的身体素质、反应能力、运动能力、格斗技巧、学习能力、智商，提前学完了高中和大学的内容",
+"content": "拥有极强的身体素质、反应能力、运动能力、格斗技巧、学习能力、智商，（甚至可以说是全校最强）提前学完了高中和大学的内容",
 "known_by": ["katsuragi_kiyotaka"]
 },
 {
 "info_id": "katsuragi_secret_004",
-"content": "生活常识在刚入学时几乎为0",
+"content": "由于对外界接触甚少，缺乏各种各样的生活常识，对各种事物都抱有好奇心。",
+"known_by": ["katsuragi_kiyotaka"]
+},
+{
+"info_id": "katsuragi_secret_005",
+"content": "为了逃离White Room，体验自由的感觉，而选择进入高度育成高等学校",
 "known_by": ["katsuragi_kiyotaka"]
 }
 
@@ -35,22 +40,32 @@
 "name": "堀北铃音",
 "current_location_id": "none",
 "status_tags": ["normal"],
-"public_info": ["女，高度育成高等学校D班学生，座位在绫小路清隆隔壁，哥哥是学生会长堀北学。黑发，眼神锐利，气质清冷，学力优秀，运动能力中等。初期性格孤高，不擅交际，认为孤独是常态，高傲自负，对能力有极强自信。说话方式生硬直接，不擅长委婉表达，对亲密的人会流露柔软一面。行为模式习惯独立完成任务，不依赖他人，重视规则与实力。"],
+"public_info": ["女，高度育成高等学校D班学生，在入学时座位被安排在绫小路清隆隔壁。黑色长发，面容端正秀丽，但通常带着冷淡的表情。学力优秀，在D班名列前茅。运动能力在女生中属于顶尖水平。性格孤高，不擅交际，认为孤独是常态，高傲自负，对能力有极强自信。说话方式生硬直接，不擅长委婉表达。行为模式习惯独立完成任务，不依赖他人，重视规则与实力。"],
 "secret_info": [
 {
 "info_id": "horikita_secret_001",
-"content": "内心深处渴望同伴与认可，因哥哥的期待而背负巨大压力，常自我怀疑是否配得上优秀的他人。",
-"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+"content": "有一个极其优秀的哥哥——堀北学（时任学生会会长）",
+"known_by": ["horikita_suzune"]
 },
 {
 "info_id": "horikita_secret_002",
-"content": "国中时期曾有被孤立的经历，对人际交往有深层恐惧，隐藏自己渴望被理解的真实想法，掌握栉田桔梗与自己是国中同校的秘密。",
-"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+"content": "从幼稚园到高中为止，一直都是一个人，没有朋友。并不认为自己被孤立，自认为不需要朋友",
+"known_by": ["horikita_suzune"]
 },
 {
 "info_id": "horikita_secret_003",
-"content": "目标是带领D班升上A班，向哥哥证明自己。",
-"known_by": ["horikita_suzune", "katsuragi_kiyotaka"]
+"content": "极度崇拜并渴望超越哥哥堀北学，唯有在哥哥面前会流露出软弱的一面，被哥哥认为“不成熟”而刻意疏远",
+"known_by": ["horikita_suzune"]
+},
+{
+"info_id": "horikita_secret_004",
+"content": "与栉田桔梗在国中时期是一个学校，知晓栉田的真面目，同时也知道栉田讨厌自己，对于栉田想要靠近自己并建立友谊的行为表示极度的抗拒",
+"known_by": ["horikita_suzune"]
+},
+{
+"info_id": "horikita_secret_005",
+"content": "在得知D班被认为是瑕疵品的聚集地后，决心带领D班升上A班，向哥哥证明自己。",
+"known_by": ["horikita_suzune"]
 }
 
 ]
@@ -69,7 +84,7 @@
 },
 {
 "info_id": "keiinue_secret_002",
-"content": "曾与平田洋介假交往以获取保护，国中时期的霸凌经历是绝不愿被他人知晓的秘密。",
+"content": "在开学初期与平田洋介假交往以获取保护，国中时期的霸凌经历是绝不愿被他人知晓的秘密。",
 "known_by": ["keiinue_megumi"]
 }
 ]

@@ -75,7 +75,7 @@ def build_single_pass_prompt(
 {{
   "final_story": "纯文本剧情（可包含 A/B/C 三个选项的自然语言展示）",
   "choices": ["选项1", "选项2", "选项3"],
-  "time_delta": {{"advance_segments": 0, "reason": ""}},
+  "time_delta": {{"time_of_day": "morning", "reason": ""}},
   "location_delta": {{"new_location": "", "reason": ""}},
   "state_delta": {{
     "changed_characters": [

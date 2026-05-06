@@ -99,62 +99,84 @@ class InteractiveNovelEngine:
 
     def _load_npc_configs(self) -> None:
         """
-        从 JSON 配置文件加载 NPC 初始状态和日常作息
+        双 JSON 文件协同初始化 NPC：
+        1. 先从角色设定 JSON 加载人物基础数据（姓名、tags等）
+        2. 后从 npc_schedules.json 加载日程表数据，并设定初始位置为 morning 的地点
         """
-        config_path = str(Path(settings.project_root) / "data" / "npc_schedules.json")
-        
-        if not os.path.exists(config_path):
-            print(f"警告：NPC 配置文件不存在: {config_path}")
-            return
-        
         try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                npc_configs = json.load(f)
+            # ========== 第一步：加载人物基础数据 ==========
+            character_json_path = str(Path(settings.project_root) / "data" / "raw" / "角色设定.json")
             
-            # 清空旧的作息表数据，防止重复
+            if os.path.exists(character_json_path):
+                with open(character_json_path, 'r', encoding='utf-8') as f:
+                    character_data = json.load(f)
+                
+                for char_id, char_info in character_data.items():
+                    # 只处理 NPC（排除玩家角色）
+                    if char_id == self.PLAYER_ID:
+                        continue
+                    
+                    name = str(char_info.get("name", char_id))
+                    tags = char_info.get("tags", [])
+                    known_info = char_info.get("known_info", ["all"])
+                    
+                    # 检查角色是否已存在
+                    existing_char = self.sqlite.get_character(char_id)
+                    
+                    if existing_char:
+                        # 更新 tags（合并新旧）
+                        existing_tags = json.loads(str(existing_char.get("status_tags", "[]")))
+                        new_tags = list(set(existing_tags + tags))
+                        current_location = str(existing_char.get("current_location", ""))
+                        
+                        self.sqlite.upsert_character(
+                            char_id=char_id,
+                            name=name,
+                            location=current_location,
+                            status_tags=new_tags,
+                            known_info=known_info,
+                            current_behavior="schedule"
+                        )
+                    else:
+                        # 新建角色，暂不设置位置（后续日程表会设置）
+                        self.sqlite.upsert_character(
+                            char_id=char_id,
+                            name=name,
+                            location="",
+                            status_tags=tags,
+                            known_info=known_info,
+                            current_behavior="schedule"
+                        )
+                
+                print(f"✓ 成功从角色设定.json 加载 {len(character_data)} 个人物基础数据")
+            else:
+                print(f"提示：角色设定文件不存在: {character_json_path}")
+            
+            # ========== 第二步：加载日程表数据并设定初始位置 ==========
+            schedule_json_path = str(Path(settings.project_root) / "data" / "npc_schedules.json")
+            
+            if not os.path.exists(schedule_json_path):
+                print(f"警告：日程配置文件不存在: {schedule_json_path}")
+                return
+            
+            with open(schedule_json_path, 'r', encoding='utf-8') as f:
+                schedule_data = json.load(f)
+            
+            # 清空旧的作息表数据
             self.sqlite.clear_npc_schedule()
             
-            for char_id, config in npc_configs.items():
-                name = str(config.get("name", char_id))
-                tags = config.get("tags", [])
-                initial_location = str(config.get("initial_location", "start_village"))
-                schedule = config.get("schedule", {})
-                
-                # 检查角色是否已存在
-                existing_char = self.sqlite.get_character(char_id)
-                
-                if existing_char:
-                    # 如果角色已存在，更新 tags，但保留当前位置
-                    current_location = str(existing_char.get("current_location", initial_location))
-                    existing_tags = json.loads(str(existing_char.get("status_tags", "[]")))
-                    # 合并 tags（保留原有的，添加新的）
-                    new_tags = list(set(existing_tags + tags))
-                    known_info = json.loads(str(existing_char.get("known_info", "[]")))
-                    
-                    self.sqlite.upsert_character(
-                        char_id=char_id,
-                        name=name,
-                        location=current_location,
-                        status_tags=new_tags,
-                        known_info=known_info,
-                        current_behavior="schedule"
-                    )
-                else:
-                    # 新建角色
-                    self.sqlite.upsert_character(
-                        char_id=char_id,
-                        name=name,
-                        location=initial_location,
-                        status_tags=tags,
-                        known_info=["all"],
-                        current_behavior="schedule"
-                    )
-                
+            for char_id, schedule in schedule_data.items():
                 # 插入作息表数据
                 for time_of_day, location_id in schedule.items():
                     self.sqlite.upsert_npc_schedule(char_id, time_of_day, location_id)
+                
+                # 【关键动作】：将 morning 的地点设为初始位置
+                initial_location = str(schedule.get("morning", ""))
+                if initial_location:
+                    self.sqlite.update_character_location(char_id, initial_location)
             
-            print(f"✓ 成功导入 {len(npc_configs)} 个 NPC 配置")
+            print(f"✓ 成功从 npc_schedules.json 加载 {len(schedule_data)} 个日程配置")
+            print(f"  已将所有 NPC 的初始位置设为 morning 日程地点")
             
         except Exception as e:
             print(f"错误：加载 NPC 配置失败: {e}")
